@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { X, Volume2, VolumeX, ArrowUpRight, Star, HelpCircle } from "lucide-react";
 import { createScene, toX, toY, toZ, BALL_R } from "./game/scene3d.js";
+import { TEAMS, ROLES } from "./game/teams.js";
 
 // Super Over: you bowl two overs at the rivals, then chase what they made.
 // Rules and numbers are described in design/gdd/super-over.md.
@@ -74,11 +75,22 @@ const rivalShot = (threat) =>
   : threat >= 0.2 ? [[0, 0.1], [1, 0.25], [2, 0.15], [4, 0.35], [6, 0.15]]
   : [[4, 0.45], [6, 0.4], [1, 0.15]];
 
+// team: your side. rival: a team id, or "random". opener: which of your three batters goes in first.
+const FRESH = { streak: 0, best: 0, muted: false, seenHelp: false, team: TEAMS[0].id, rival: "random", opener: 0 };
+// Your side, the rivals and your batting order for the saved choices.
+function lineUp(store, keepRival) {
+  const home = TEAMS.find((t) => t.id === store.team) || TEAMS[0],
+    others = TEAMS.filter((t) => t !== home),
+    away = others.find((t) => t.id === store.rival) || (keepRival && keepRival !== home ? keepRival : pick(others)),
+    batters = [...home.players];
+  batters.unshift(...batters.splice(store.opener < 3 ? store.opener : 0, 1));
+  return { home, away, batters };
+}
 function loadStore() {
   try {
-    return { streak: 0, best: 0, muted: false, seenHelp: false, ...JSON.parse(localStorage.getItem(STORE)) };
+    return { ...FRESH, ...JSON.parse(localStorage.getItem(STORE)) };
   } catch {
-    return { streak: 0, best: 0, muted: false, seenHelp: false };
+    return { ...FRESH };
   }
 }
 function saveStore(store) {
@@ -166,6 +178,9 @@ function createGame(store) {
     cheerUntil: 0,
     bowledAt: null,
     aim: { x: 0, z: 0.32 },
+    bowlSide: -1, // -1 over the wicket, 1 around the wicket
+    batX: 0, // how far your batter has moved across the crease, in pitch units
+    ...lineUp(store),
     del: null,
     lastDel: null,
     expect: null,
@@ -175,6 +190,7 @@ function resetBall(g, phase) {
   g.phase = phase;
   g.phaseAt = g.now;
   g.ball = g.swing = g.hit = g.pop = g.bowledAt = g.del = null;
+  g.batX = 0;
 }
 
 /* ---------- batting: the rival bowls at you ---------- */
@@ -218,7 +234,7 @@ function buildDelivery(g) {
   const { type, acc } = g.del,
     spec = DELIVERIES[type],
     loose = 1 - acc,
-    x0 = -19,
+    x0 = 19 * g.bowlSide,
     zb = clamp(g.aim.z + rand(-1, 1) * loose * 0.13, AIM_MIN, 0.62),
     xb = g.aim.x + rand(-1, 1) * loose * 16,
     xf = xb + (xb - x0) * 0.12 + spec.move * (0.5 + 0.5 * acc),
@@ -291,6 +307,25 @@ function ballWorld(g) {
   return { x: toX(pos.x), y: toY(pos.h) + BALL_R, z: toZ(pos.z) };
 }
 
+const striker = (g) => g.batters[Math.min(g.inn.wickets, g.batters.length - 1)];
+const batSkill = (g) => skill(g.level) * ROLES[striker(g)[2]].window;
+// The shot the ball asks for from where your batter now stands: -1 leg, 0 straight, 1 off.
+function lineFor(g) {
+  const gap = g.ball.finalX - g.batX;
+  return gap < -8.5 ? -1 : gap > 8.5 ? 1 : 0;
+}
+// Runs for a shot: a power hitter clears the rope more often, an anchor is rarely caught.
+function batOutcome(match, quality, role) {
+  let table = OUTCOMES[match][quality];
+  if (match === 0 && role === "power" && quality === "perfect") table = [[6, 0.88], [4, 0.12]];
+  if (match === 0 && role === "power" && quality === "good") table = [[4, 0.6], [6, 0.15], [2, 0.25]];
+  if (role === "anchor") {
+    if (match === 0 && quality === "perfect") table = [[6, 0.45], [4, 0.55]];
+    table = table.flatMap(([value, chance]) => (value === "c" ? [["c", chance / 2], [0, chance / 2]] : [[value, chance]]));
+  }
+  return weighted(table);
+}
+
 // What the timing meter shows right now: zones and needle as fractions of its width, or null to hide it.
 function meterOf(g) {
   if (g.mode === "bowl" && g.phase === "runup") {
@@ -299,7 +334,7 @@ function meterOf(g) {
   }
   if (g.mode === "bat" && g.phase === "flight") {
     const total = PASS_Z * g.ball.dur,
-      k = skill(g.level),
+      k = batSkill(g),
       centre = HIT_Z / PASS_Z,
       half = (ms) => (ms * k) / total;
     return { ok: [centre - half(TIMING.ok), half(TIMING.ok) * 2], good: [centre - half(TIMING.good), half(TIMING.good) * 2], needle: g.swing?.needle ?? (g.now - g.ball.t0) / total, label: g.swing ? g.swing.note : "Swing in the green" };
@@ -321,7 +356,11 @@ const hudOf = (g, store) => ({
   expect: g.expect,
   released: !!g.del?.note,
   aimLength: lengthOf(g.aim.z)[2],
-  hint: g.mode === "bat" && g.level < 2 && g.phase === "flight" && !g.swing ? g.ball.line : null,
+  hint: g.mode === "bat" && g.level < 2 && g.phase === "flight" && !g.swing ? lineFor(g) : null,
+  home: g.home,
+  away: g.away,
+  batter: striker(g),
+  bowlSide: g.bowlSide,
   pop: g.pop,
   level: g.level,
   result: g.result,
@@ -348,6 +387,8 @@ export default function CricketGame({ onClose, onBook, account, onMatchEnd, onSi
   const [help, setHelp] = useState(false);
   const [award, setAward] = useState(null); // null | "pending" | { awarded, reason, balance }
   const [broken, setBroken] = useState(false);
+  const [setup, setSetup] = useState(false);
+  const [prefs, setPrefs] = useState(() => ({ team: storeRef.current.team, rival: storeRef.current.rival, opener: storeRef.current.opener }));
   const mutedRef = useRef(muted);
   mutedRef.current = muted;
 
@@ -413,6 +454,7 @@ export default function CricketGame({ onClose, onBook, account, onMatchEnd, onSi
       }
       const won = inn.score >= g.target;
       if (!won && !done) {
+        scene.setTeams(g.home, g.away, striker(g)[1]); // the next batter's shirt
         newBatBall(g);
         return sync();
       }
@@ -432,14 +474,23 @@ export default function CricketGame({ onClose, onBook, account, onMatchEnd, onSi
         .then((earned) => setAward(earned || null))
         .catch(() => setAward(null));
     };
+    // Puts the chosen teams' colours on the players. keepRival holds on to a "random" rival already drawn.
+    const dress = (keepRival) => {
+      Object.assign(g, lineUp(store, keepRival && g.away));
+      scene.setTeams(g.home, g.away, g.batters[0][1]);
+      sync();
+    };
+    dress();
     const start = () => {
       if (!audioRef.current) audioRef.current = createAudio();
       audioRef.current?.resume();
       if (g.phase === "break") {
         g.mode = "bat";
         g.inn = newInnings();
+        scene.setTeams(g.home, g.away, striker(g)[1]);
         newBatBall(g);
       } else {
+        dress();
         g.level = store.streak;
         g.mode = "bowl";
         g.inn = newInnings();
@@ -455,13 +506,13 @@ export default function CricketGame({ onClose, onBook, account, onMatchEnd, onSi
       if (g.mode !== "bat" || g.phase !== "flight" || g.swing) return;
       const b = g.ball,
         delta = g.now - (b.t0 + HIT_Z * b.dur),
-        k = skill(g.level),
+        k = batSkill(g),
         off = Math.abs(delta),
         quality = Object.keys(TIMING).find((q) => off <= TIMING[q] * k) || null;
       g.swing = { dir, at: g.now, note: timingWord(delta), needle: (g.now - b.t0) / (PASS_Z * b.dur) };
       sync();
       if (!quality) return; // a swing and a miss: settled when the ball arrives
-      const res = weighted(OUTCOMES[Math.abs(dir - b.line)][quality]);
+      const res = batOutcome(Math.abs(dir - lineFor(g)), quality, striker(g)[2]);
       if (res === "m") {
         g.swing.note = "Wrong shot for that line";
         return;
@@ -495,7 +546,18 @@ export default function CricketGame({ onClose, onBook, account, onMatchEnd, onSi
       g.del.note = g.del.acc === 1 ? "Perfect release" : g.del.acc > 0.6 ? "Good release" : g.del.acc > 0.25 ? "Loose release" : "Poor release";
       sync();
     };
-    Object.assign(apiRef.current, { start, shot, aimAt, bowl, release });
+    // Batting: step across the crease before you swing. Bowling: switch the side you bowl from.
+    const move = (dir) => {
+      if (g.mode !== "bat" || (g.phase !== "runup" && g.phase !== "flight") || g.swing) return;
+      g.batX = clamp(g.batX + dir * 6, -18, 18);
+      sync();
+    };
+    const side = () => {
+      if (g.mode !== "bowl" || g.phase !== "aim") return;
+      g.bowlSide *= -1;
+      sync();
+    };
+    Object.assign(apiRef.current, { start, shot, aimAt, bowl, release, move, side, dress });
 
     const stepBat = () => {
       const b = g.ball;
@@ -585,7 +647,9 @@ export default function CricketGame({ onClose, onBook, account, onMatchEnd, onSi
       if (key === "enter" && ["menu", "break", "over"].includes(g.phase)) return apiRef.current.play();
       const arrow = { arrowleft: [-1, 0], arrowright: [1, 0], arrowup: [0, -1], arrowdown: [0, 1] }[key];
       if (g.mode === "bat") {
-        const dir = { arrowleft: -1, a: -1, arrowup: 0, w: 0, " ": 0, arrowright: 1, d: 1 }[key];
+        const dir = { arrowleft: -1, arrowup: 0, w: 0, " ": 0, arrowright: 1 }[key],
+          step = { a: -1, d: 1 }[key];
+        if (step) return move(step);
         if (dir === undefined) return;
         e.preventDefault();
         shot(dir);
@@ -593,6 +657,7 @@ export default function CricketGame({ onClose, onBook, account, onMatchEnd, onSi
         e.preventDefault();
         aimAt(g.aim.x + arrow[0] * 3, g.aim.z + arrow[1] * 0.025);
       } else if (g.phase === "aim" && { 1: 1, 2: 1, 3: 1 }[key]) bowl(["pace", "swing", "spin"][key - 1]);
+      else if (g.phase === "aim" && key === "q") side();
       else if (g.phase === "runup" && (key === " " || key === "enter")) {
         e.preventDefault();
         release();
@@ -623,6 +688,15 @@ export default function CricketGame({ onClose, onBook, account, onMatchEnd, onSi
     storeRef.current.seenHelp = true;
     saveStore(storeRef.current);
     apiRef.current.start();
+  };
+  const choose = (change) => {
+    const next = { ...prefs, ...change };
+    if (change.team) next.opener = 0;
+    if (next.rival === next.team) next.rival = "random";
+    Object.assign(storeRef.current, next);
+    saveStore(storeRef.current);
+    setPrefs(next);
+    apiRef.current.dress?.(!change.rival && !change.team);
   };
   const toggleMute = () => {
     storeRef.current.muted = !muted;
@@ -667,7 +741,7 @@ export default function CricketGame({ onClose, onBook, account, onMatchEnd, onSi
               {live || hud.phase === "break" ? (bowling ? " · YOU BOWL" : " · YOU BAT") : ""}
             </span>
             <div className="game-score">
-              <em>{bowling ? "Rivals" : "You"}</em> {hud.score}/{hud.wickets}
+              <em>{bowling ? hud.away.short : hud.home.short}</em> {hud.score}/{hud.wickets}
               <small>
                 {Math.floor(hud.balls / 6)}.{hud.balls % 6} of 2 overs
               </small>
@@ -728,13 +802,26 @@ export default function CricketGame({ onClose, onBook, account, onMatchEnd, onSi
               <p>This browser could not start the 3D game. Try a newer browser or another device.</p>
             </div>
           )}
-          {!live && !broken && !help && (
+          {live && bowling && hud.phase === "aim" && (
+            <button className="game-side" onPointerDown={press("side")}>
+              {hud.bowlSide < 0 ? "Over the wicket" : "Around the wicket"} ⇄
+            </button>
+          )}
+          {!live && !broken && !help && !setup && (
             <div className="game-panel">
               {hud.phase === "menu" ? (
                 <>
                   <span className="overline">WHILE YOU WAIT</span>
                   <h3>Super Over</h3>
                   <p>Bowl 2 overs to keep the rivals down, then chase their score with 3 wickets in hand.</p>
+                  <div className="game-teams">
+                    <b style={{ background: hud.home.top, color: hud.home.trim }}>{hud.home.short}</b>
+                    {hud.home.name} v {prefs.rival === "random" ? "a surprise rival" : hud.away.name}
+                    <small>Opening batter: {hud.batter[0]}</small>
+                    <button className="game-book" onClick={() => setSetup(true)}>
+                      Change teams and batter
+                    </button>
+                  </div>
                 </>
               ) : hud.phase === "break" ? (
                 <>
@@ -803,6 +890,52 @@ export default function CricketGame({ onClose, onBook, account, onMatchEnd, onSi
               )}
             </div>
           )}
+          {setup && (
+            <div className="game-panel game-setup">
+              <span className="overline">MATCH SETUP</span>
+              <div className="game-pick">
+                <span>Your team: {hud.home.name}</span>
+                <div>
+                  {TEAMS.map((t) => (
+                    <button key={t.id} className={prefs.team === t.id ? "on" : ""} style={{ background: t.top, color: t.trim }} aria-pressed={prefs.team === t.id} aria-label={t.name} onClick={() => choose({ team: t.id })}>
+                      {t.short}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="game-pick">
+                <span>Rivals: {prefs.rival === "random" ? "Surprise me" : hud.away.name}</span>
+                <div>
+                  <button className={prefs.rival === "random" ? "on any" : "any"} aria-pressed={prefs.rival === "random"} onClick={() => choose({ rival: "random" })}>
+                    ?
+                  </button>
+                  {TEAMS.filter((t) => t.id !== prefs.team).map((t) => (
+                    <button key={t.id} className={prefs.rival === t.id ? "on" : ""} style={{ background: t.top, color: t.trim }} aria-pressed={prefs.rival === t.id} aria-label={t.name} onClick={() => choose({ rival: t.id })}>
+                      {t.short}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="game-pick">
+                <span>Who opens the batting?</span>
+                <div className="batters">
+                  {hud.home.players.map(([name, number, role], i) => (
+                    <button key={name} className={prefs.opener === i ? "on" : ""} aria-pressed={prefs.opener === i} onClick={() => choose({ opener: i })}>
+                      <b>
+                        {number} · {name}
+                      </b>
+                      <small>
+                        {ROLES[role].label}: {ROLES[role].blurb}
+                      </small>
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <button className="lime" onClick={() => setSetup(false)}>
+                Done
+              </button>
+            </div>
+          )}
           {help && (
             <div className="game-panel game-help">
               <span className="overline">HOW TO PLAY</span>
@@ -814,7 +947,7 @@ export default function CricketGame({ onClose, onBook, account, onMatchEnd, onSi
                 </li>
                 <li>
                   <b>Then you bat.</b> Choose Leg, Straight or Off to match where the ball is going, and tap as the
-                  needle reaches the green.
+                  needle reaches the green. Move steps your batter across the crease.
                 </li>
                 <li>
                   <b>Beat their score</b> before you run out of 12 balls or 3 wickets.
@@ -835,6 +968,19 @@ export default function CricketGame({ onClose, onBook, account, onMatchEnd, onSi
           </div>
         ) : (
           <div className="game-controls">
+            {!bowling && live && (
+              <div className="game-move">
+                <button onPointerDown={press("move", -1)} aria-label="Move batter left">
+                  ◀ Move
+                </button>
+                <span>
+                  {hud.batter[0]} · {ROLES[hud.batter[2]].label}
+                </span>
+                <button onPointerDown={press("move", 1)} aria-label="Move batter right">
+                  Move ▶
+                </button>
+              </div>
+            )}
             {(bowling
               ? [["bowl", "pace", "Pace", "Fast and straight"], ["bowl", "swing", "Swing", "Moves away"], ["bowl", "spin", "Spin", "Turns in"]]
               : [["shot", -1, "Leg", "←"], ["shot", 0, "Straight", "↑"], ["shot", 1, "Off", "→"]]
@@ -850,8 +996,8 @@ export default function CricketGame({ onClose, onBook, account, onMatchEnd, onSi
           {bowling
             ? "Tap the pitch to aim, pick a delivery, then release when the needle is in the green."
             : hud.level < 2
-              ? "The glowing button is the right shot. Tap it when the needle is in the green."
-              : "Match the shot to the ball’s line and swing in the green."}
+              ? "The glowing button is the right shot. Tap it when the needle is in the green. Move steps your batter across."
+              : "Match the shot to the ball’s line and swing in the green. Move steps your batter across."}
         </p>
       </div>
     </div>

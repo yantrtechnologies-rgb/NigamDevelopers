@@ -140,14 +140,24 @@ const skyTexture = () =>
     c.fillStyle = g;
     c.fillRect(0, 0, w, h);
   });
-const numberTexture = (text, color) =>
-  texture(64, 64, (c) => {
+// A shirt number that can be redrawn when the team or batter changes.
+function numberLabel() {
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 64;
+  const t = new THREE.CanvasTexture(canvas);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.userData.draw = (text, color) => {
+    const c = canvas.getContext("2d");
+    c.clearRect(0, 0, 64, 64);
     c.fillStyle = color;
-    c.font = "800 50px Manrope, Arial, sans-serif";
+    c.font = "800 44px Manrope, Arial, sans-serif";
     c.textAlign = "center";
     c.textBaseline = "middle";
     c.fillText(text, 32, 35);
-  });
+    t.needsUpdate = true;
+  };
+  return t;
+}
 
 /* ---------- players ---------- */
 
@@ -171,6 +181,7 @@ function part(geometry, material, x = 0, y = 0, z = 0) {
 
 // A jointed player facing +z. "N" is the limb on the -x side (a right-hander's right arm), "P" the +x side.
 function makeRig(k, o = {}) {
+  let label = null;
   const root = new THREE.Group(),
     shadow = part(new THREE.CircleGeometry(0.5, 20), SHADOW, 0, 0.02, 0);
   shadow.rotation.x = -Math.PI / 2;
@@ -187,7 +198,7 @@ function makeRig(k, o = {}) {
   chest.scale.set(1.16, 1, 0.76);
   torso.add(chest, head);
   if (o.number) {
-    const num = part(new THREE.PlaneGeometry(0.2, 0.2), new THREE.MeshBasicMaterial({ map: numberTexture(o.number, k.trimColor), transparent: true }), 0, 0.38, -0.13);
+    const num = part(new THREE.PlaneGeometry(0.2, 0.2), new THREE.MeshBasicMaterial({ map: (label = numberLabel()), transparent: true }), 0, 0.38, -0.13);
     num.rotation.y = Math.PI;
     torso.add(num);
   }
@@ -224,7 +235,7 @@ function makeRig(k, o = {}) {
     }
     return { joint, bend };
   };
-  const rig = { root, hips, torso, head, armN: limb(-1, true), armP: limb(1, true), legN: limb(-1, false), legP: limb(1, false) };
+  const rig = { root, hips, torso, head, label, armN: limb(-1, true), armP: limb(1, true), legN: limb(-1, false), legP: limb(1, false) };
   if (o.bat) {
     // The bat is placed by the pose in the player's own space; the hands are posed to meet it.
     const bat = new THREE.Group(),
@@ -401,9 +412,9 @@ export function createScene(canvas, { runup, bowlRunup }) {
 
   // markers on the pitch
   const ringMat = new THREE.MeshBasicMaterial({ color: "#ffffff", transparent: true, opacity: 0.9, depthWrite: false, side: THREE.DoubleSide });
-  const ring = part(new THREE.RingGeometry(0.24, 0.32, 28), ringMat);
+  const ring = part(new THREE.RingGeometry(0.5, 0.64, 40), ringMat);
   ring.rotation.x = -Math.PI / 2;
-  const dot = part(new THREE.CircleGeometry(0.09, 16), new THREE.MeshBasicMaterial({ color: LIME, depthWrite: false }));
+  const dot = part(new THREE.CircleGeometry(0.5, 32), new THREE.MeshBasicMaterial({ color: LIME, transparent: true, opacity: 0.45, depthWrite: false }));
   dot.rotation.x = -Math.PI / 2;
   scene.add(ring, dot);
   const bands = new THREE.Group();
@@ -475,7 +486,7 @@ export function createScene(canvas, { runup, bowlRunup }) {
     if (!bowling) {
       const z = b && g.phase === "flight" ? (g.now - b.t0) / b.dur : null,
         lift = b && g.phase !== "runup" ? (z == null ? 1 : clamp01((z - 0.3) / 0.4)) : 0;
-      me.batter.root.position.set(-0.42, 0, END - 1.15);
+      me.batter.root.position.set(-0.42 + toX(g.batX), 0, END - 1.15);
       me.batter.root.rotation.y = Math.PI / 2;
       applyPose(me.batter, batterPose(swing ? 1 : lift, swing));
       const running = g.phase === "runup",
@@ -503,7 +514,7 @@ export function createScene(canvas, { runup, bowlRunup }) {
       const running = g.phase === "runup",
         p = running ? (g.now - g.phaseAt) / bowlRunup : 0,
         released = b && g.phase !== "aim" && g.phase !== "runup";
-      me.bowler.root.position.set(toX(-19) - 0.215, 0, released ? toZ(0.97) - clamp01((g.now - b.t0) / 400) * 1.2 : running ? lerp(15, toZ(0.97), p) : 13.4);
+      me.bowler.root.position.set(toX(19 * g.bowlSide) - 0.215, 0, released ? toZ(0.97) - clamp01((g.now - b.t0) / 400) * 1.2 : running ? lerp(15, toZ(0.97), p) : 13.4);
       me.bowler.root.rotation.y = Math.PI;
       applyPose(me.bowler, released ? bowlerPose(1, g.now - b.t0, g.now) : running ? bowlerPose(p, null, g.now) : POSES.stand);
       if (!released) inHand = me.bowler;
@@ -513,14 +524,18 @@ export function createScene(canvas, { runup, bowlRunup }) {
       if (aiming) {
         const pulse = 1 + Math.sin(g.now / 160) * 0.08;
         ring.position.set(toX(g.aim.x), 0.03, toZ(g.aim.z));
-        ring.scale.setScalar(pulse);
+        ring.scale.setScalar(pulse * 1.7); // far away in this view, so drawn larger
+        dot.scale.setScalar(1.7);
         dot.position.set(toX(g.aim.x), 0.031, toZ(g.aim.z));
       }
       bands.visible = g.phase === "aim";
       farStumps(g.bowledAt == null ? 0 : clamp01((g.now - g.bowledAt) / 320), -1);
       nearStumps(0, 1);
     }
-    if (!bowling || !(g.phase === "aim" || g.phase === "runup")) ring.scale.setScalar(1);
+    if (!bowling || !(g.phase === "aim" || g.phase === "runup")) {
+      ring.scale.setScalar(1);
+      dot.scale.setScalar(1);
+    }
 
     // ball
     scene.updateMatrixWorld();
@@ -565,6 +580,16 @@ export function createScene(canvas, { runup, bowlRunup }) {
 
   return {
     update,
+    // home/rival: { top, trim, helmet } colours; number: the shirt number on your batter and bowler.
+    setTeams(home, rival, number) {
+      for (const [k, team] of [[HOME, home], [RIVAL, rival]]) {
+        k.top.color.set(team.top);
+        k.leg.color.set(team.top);
+        k.trim.color.set(team.trim);
+        k.helmet.color.set(team.helmet);
+      }
+      for (const rig of [me.batter, me.bowler]) rig.label.userData.draw(String(number), home.trim);
+    },
     setBands,
     resize() {
       const w = canvas.clientWidth,
