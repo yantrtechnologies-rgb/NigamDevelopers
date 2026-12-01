@@ -83,7 +83,9 @@ function App() {
     [bookingConfirmation, setBookingConfirmation] = useState(null),
     [bookingQr, setBookingQr] = useState(""),
     [busy, setBusy] = useState(false),
-    [gameOpen, setGameOpen] = useState(false);
+    [gameOpen, setGameOpen] = useState(false),
+    [points, setPoints] = useState(null),
+    [usePoints, setUsePoints] = useState(true);
   const [adminId, setAdminId] = useState(""),
     [adminPassword, setAdminPassword] = useState(""),
     [adminData, setAdminData] = useState(null),
@@ -101,6 +103,9 @@ function App() {
     });
   const scannerRef = useRef(null);
   const price = Math.floor(duration / 60) * 1200 + (duration % 60 ? 700 : 0);
+  // Turf Points: 1 point is ₹1 off, up to a share of the booking. The server makes the final call.
+  const maxPoints = points ? Math.min(points.balance, Math.floor((price * points.max_percent) / 100)) : 0,
+    pointsToUse = usePoints ? maxPoints : 0;
   const displayedSlots = (
     configured
       ? slots
@@ -147,6 +152,24 @@ function App() {
     const { data } = db.auth.onAuthStateChange((_, s) => setSession(s));
     return () => data.subscription.unsubscribe();
   }, []);
+  // Turf Points are earned in the Super Over game and spent as a booking discount.
+  async function loadPoints() {
+    if (!db || !session || isOwnerPage) return setPoints(null);
+    const { data, error } = await db.rpc("my_game_points");
+    setPoints(error ? null : data);
+  }
+  useEffect(() => {
+    loadPoints();
+  }, [session?.user?.id]);
+  async function awardPoints(result) {
+    if (!db || !session) return null;
+    const { data, error } = await db.rpc("award_game_points", {
+      p_result: result === "win" ? "win" : "loss",
+    });
+    if (error) return null;
+    setPoints((p) => p && { ...p, balance: data.balance, scored_today: data.scored_today });
+    return data;
+  }
   async function refresh() {
     if (!db || isOwnerPage) return;
     setLoading(true);
@@ -276,6 +299,7 @@ function App() {
         name,
         mobile: phone,
         coupon,
+        points: pointsToUse,
       },
     });
     setBusy(false);
@@ -284,11 +308,13 @@ function App() {
       return;
     }
     setHold(data);
+    loadPoints();
     const releaseUnpaidHold = async (message) => {
       const result = await db.functions.invoke("release-booking", {
         body: { order_id: data.order_id },
       });
       setHold(null);
+      loadPoints();
       setMessage(
         result.error
           ? "Checkout closed. The reservation will expire automatically shortly."
@@ -324,6 +350,7 @@ function App() {
               amount_paise: data.amount,
             };
             setBookingConfirmation(confirmation);
+            loadPoints();
             setBookingQr(
               await QRCode.toDataURL(bookingQrPayload(confirmation.reference), {
                 width: 280,
@@ -902,8 +929,8 @@ function App() {
             <span className="overline">PADDED UP EARLY?</span>
             <h2>Play a Super Over while you wait.</h2>
             <p>
-              Chase the target in two overs. Free, no download, works on your
-              phone.
+Bowl two overs, then chase the target, in 3D on your phone. Sign in
+              to earn Turf Points you can use for money off your booking.
             </p>
           </div>
           <button className="lime" onClick={() => setGameOpen(true)}>
@@ -1039,6 +1066,12 @@ function App() {
               setGameOpen(false);
               book();
             }}
+            account={{ signedIn: !!session, points }}
+            onMatchEnd={awardPoints}
+            onSignIn={() => {
+              setGameOpen(false);
+              open("login");
+            }}
           />
         </React.Suspense>
       )}
@@ -1173,7 +1206,12 @@ function App() {
                   <p>
                     {date} · {time?.start_time} IST · {duration} minutes
                   </p>
-                  <strong>₹{price.toLocaleString("en-IN")}</strong>
+                  <strong>₹{(price - pointsToUse).toLocaleString("en-IN")}</strong>
+                  {pointsToUse > 0 && (
+                    <p>
+                      ₹{price.toLocaleString("en-IN")} less ₹{pointsToUse} in Turf Points
+                    </p>
+                  )}
                   <small>
                     Final taxes and discounts are calculated securely at
                     checkout.
@@ -1198,6 +1236,21 @@ function App() {
                       title="Enter a 10-digit Indian mobile number"
                     />
                   </label>
+                  {maxPoints > 0 && (
+                    <label className="points-toggle">
+                      <input
+                        type="checkbox"
+                        checked={usePoints}
+                        onChange={(e) => setUsePoints(e.target.checked)}
+                      />
+                      <span>
+                        Use {maxPoints} Turf Points for ₹{maxPoints} off
+                        <small>
+                          You have {points.balance} points. A booking can take up to {points.max_percent}% off.
+                        </small>
+                      </span>
+                    </label>
+                  )}
                   <label>
                     Coupon code (optional)
                     <input
@@ -1223,6 +1276,11 @@ function App() {
                 <h2>
                   My bookings
                 </h2>
+                {session && points && (
+                  <p className="points-balance">
+                    <Star size={15} /> {points.balance} Turf Points, worth ₹{points.balance} off bookings (up to {points.max_percent}% each). Earn more in the Super Over game.
+                  </p>
+                )}
                 {!session ? (
                   <>
                     <p>
