@@ -39,3 +39,7 @@
 .game-controls small{display:block;font:500 10px 'DM Sans',sans-serif;opacity:.65;margin-top:2px}
 .game-hint{text-align:center;font-size:11px;color:#9fb09a;margin:0}
 @media(max-width:720px){.play{margin-top:50px}}
+.game-score em{font:600 13px 'DM Sans',sans-serif;font-style:normal;color:#b9c7b4;letter-spacing:0;margin-right:4px}
+.game-controls.one{grid-template-columns:1fr}
+.game-log i.bwd{background:#ffd166;color:#173e2b;font-size:8px}
+.game-log.bowl i.b4,.game-log.bowl i.b6{background:#e5484d;color:#fff}.game-log.bowl i.bW{background:var(--lime);color:#173e2b}
