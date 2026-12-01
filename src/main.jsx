@@ -26,6 +26,7 @@ import {
   QrCode,
 } from "lucide-react";
 import "./style.css";
+const CricketGame = React.lazy(() => import("./CricketGame.jsx"));
 const configured = !!(
   import.meta.env.VITE_SUPABASE_URL && import.meta.env.VITE_SUPABASE_ANON_KEY
 );
@@ -81,7 +82,8 @@ function App() {
     [hold, setHold] = useState(null),
     [bookingConfirmation, setBookingConfirmation] = useState(null),
     [bookingQr, setBookingQr] = useState(""),
-    [busy, setBusy] = useState(false);
+    [busy, setBusy] = useState(false),
+    [gameOpen, setGameOpen] = useState(false);
   const [adminId, setAdminId] = useState(""),
     [adminPassword, setAdminPassword] = useState(""),
     [adminData, setAdminData] = useState(null),
@@ -558,6 +560,7 @@ function App() {
           <a href="#facilities">The turf</a>
           <a href="#pricing">Pricing</a>
           <a href="#how">How it works</a>
+          <a href="#play">Play</a>
           <a href="#location">
             Find us <ArrowUpRight size={13} />
           </a>
@@ -894,6 +897,19 @@ function App() {
             </div>
           ))}
         </section>
+        <section id="play" className="cta play">
+          <div>
+            <span className="overline">PADDED UP EARLY?</span>
+            <h2>Play a Super Over while you wait.</h2>
+            <p>
+              Chase the target in two overs. Free, no download, works on your
+              phone.
+            </p>
+          </div>
+          <button className="lime" onClick={() => setGameOpen(true)}>
+            Play now <ArrowUpRight size={20} />
+          </button>
+        </section>
         <section id="location" className="section location">
           <div>
             <span className="overline">CLOSER TO YOUR NEXT GREAT GAME</span>
@@ -1015,6 +1031,17 @@ function App() {
           </span>
         </p>
       </footer>
+      {gameOpen && (
+        <React.Suspense fallback={null}>
+          <CricketGame
+            onClose={() => setGameOpen(false)}
+            onBook={() => {
+              setGameOpen(false);
+              book();
+            }}
+          />
+        </React.Suspense>
+      )}
       {modal && (
         <div
           className="modal-overlay"
@@ -1135,6 +1162,7 @@ function App() {
                   <small>Show this QR code at the turf. The owner can scan it to retrieve your booking.</small>
                 </div>}
                 <button className="green" onClick={() => { setModal(null); setMessage(""); }}>Done</button>
+                <button className="plain" onClick={() => { setModal(null); setMessage(""); setGameOpen(true); }}>Play a Super Over while you wait</button>
               </>
             ) : modal === "checkout" ? (
               <>
