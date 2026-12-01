@@ -499,9 +499,9 @@ function drawBowlView(ctx, g) {
   }
 }
 
-function draw(ctx, g, backdrop) {
+function draw(ctx, g, backdrop, hasPhoto) {
   ctx.drawImage(backdrop, 0, 0, W, H);
-  drawCrowdFx(ctx, g.now < g.cheerUntil);
+  drawCrowdFx(ctx, g.now < g.cheerUntil, hasPhoto);
   if (g.mode === "bowl") drawBowlView(ctx, g);
   else drawBatView(ctx, g);
   if (g.hit && g.phase === "hit") drawHitBall(ctx, g);
@@ -571,7 +571,14 @@ export default function CricketGame({ onClose, onBook }) {
     canvas.width = W * dpr;
     canvas.height = H * dpr;
     ctx.scale(dpr, dpr);
-    const backdrop = makeBackdrop(dpr);
+    let backdrop = makeBackdrop(dpr),
+      hasPhoto = false;
+    const photo = new Image(); // the drawn stadium stays if the photo can't load
+    photo.onload = () => {
+      backdrop = makeBackdrop(dpr, photo);
+      hasPhoto = true;
+    };
+    photo.src = "/game/stadium.jpg";
     if (import.meta.env.DEV) window.__superOver = g;
     const sync = () => setHud(hudOf(g, store));
     const sound = (name, arg) => !mutedRef.current && audioRef.current?.[name](arg);
@@ -754,7 +761,7 @@ export default function CricketGame({ onClose, onBook }) {
         if (g.now - g.phaseAt >= RESULT_HOLD) next();
       } else if (g.mode === "bowl") stepBowl();
       else stepBat();
-      draw(ctx, g, backdrop);
+      draw(ctx, g, backdrop, hasPhoto);
       raf = requestAnimationFrame(loop);
     };
     raf = requestAnimationFrame(loop);

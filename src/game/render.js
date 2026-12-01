@@ -69,7 +69,8 @@ const STAND_TOP = 74,
   STAND_BOTTOM = 141;
 const rise = (x) => 16 * Math.pow((x - CX) / CX, 2); // stands climb toward the corners
 
-export function makeBackdrop(dpr) {
+// photo: an optional loaded image of a real stadium, used for the sky and stands.
+export function makeBackdrop(dpr, photo) {
   const canvas = document.createElement("canvas");
   canvas.width = W * dpr;
   canvas.height = H * dpr;
@@ -77,103 +78,115 @@ export function makeBackdrop(dpr) {
     r = seeded(11);
   ctx.scale(dpr, dpr);
 
-  let g = ctx.createLinearGradient(0, 0, 0, HORIZON);
-  g.addColorStop(0, "#040b14");
-  g.addColorStop(0.6, "#0c2030");
-  g.addColorStop(1, "#2a4a4c");
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, W, HORIZON);
-  for (let i = 0; i < 45; i++) {
-    ctx.fillStyle = `rgba(255,255,255,${0.12 + r() * 0.4})`;
-    ctx.fillRect(r() * W, r() * 55, 1, 1);
-  }
+  let g;
+  if (photo) {
+    // a real floodlit ground behind the far boundary
+    ctx.drawImage(photo, 0, 0, W, HORIZON - 9);
+    g = ctx.createLinearGradient(0, HORIZON - 40, 0, HORIZON - 9);
+    g.addColorStop(0, "rgba(6,18,14,0)");
+    g.addColorStop(1, "rgba(6,18,14,.35)");
+    ctx.fillStyle = g;
+    ctx.fillRect(0, HORIZON - 40, W, 31);
+  } else {
+    g = ctx.createLinearGradient(0, 0, 0, HORIZON);
+    g.addColorStop(0, "#040b14");
+    g.addColorStop(0.6, "#0c2030");
+    g.addColorStop(1, "#2a4a4c");
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, W, HORIZON);
+    for (let i = 0; i < 45; i++) {
+      ctx.fillStyle = `rgba(255,255,255,${0.12 + r() * 0.4})`;
+      ctx.fillRect(r() * W, r() * 55, 1, 1);
+    }
 
-  // roof and its lit edge
-  ctx.fillStyle = "#081118";
-  ctx.beginPath();
-  ctx.moveTo(0, 60 - rise(0));
-  for (let x = 0; x <= W; x += 6) ctx.lineTo(x, 60 - rise(x));
-  for (let x = W; x >= 0; x -= 6) ctx.lineTo(x, STAND_TOP + 1 - rise(x));
-  ctx.fill();
-  ctx.strokeStyle = "#4a6672";
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  for (let x = 0; x <= W; x += 6) ctx.lineTo(x, STAND_TOP - rise(x));
-  ctx.stroke();
+    // roof and its lit edge
+    ctx.fillStyle = "#081118";
+    ctx.beginPath();
+    ctx.moveTo(0, 60 - rise(0));
+    for (let x = 0; x <= W; x += 6) ctx.lineTo(x, 60 - rise(x));
+    for (let x = W; x >= 0; x -= 6) ctx.lineTo(x, STAND_TOP + 1 - rise(x));
+    ctx.fill();
+    ctx.strokeStyle = "#4a6672";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let x = 0; x <= W; x += 6) ctx.lineTo(x, STAND_TOP - rise(x));
+    ctx.stroke();
 
-  // two tiers of crowd with a concourse of lit boxes between them
-  ctx.fillStyle = "#0b1716";
-  ctx.beginPath();
-  ctx.moveTo(0, STAND_TOP - rise(0));
-  for (let x = 0; x <= W; x += 6) ctx.lineTo(x, STAND_TOP - rise(x));
-  ctx.lineTo(W, HORIZON);
-  ctx.lineTo(0, HORIZON);
-  ctx.fill();
-  const clothes = ["#c9b39a", "#a57c5c", "#e8e2d2", "#7d93a8", "#b35252", LIME, "#586b7d", "#d9a441", "#8e5a7a", "#3f6e8c", "#efefef", "#6a8f5e"];
-  for (const [top, bottom, bright] of [
-    [STAND_TOP + 2, 104, 0.6],
-    [111, STAND_BOTTOM, 0.95],
-  ]) {
-    for (let y = top; y < bottom; y += 2.1) {
-      for (let x = r() * 2; x < W; x += 2 + r() * 0.9) {
-        if (r() < 0.07) continue;
-        const lift = rise(x) * ((HORIZON - y) / (HORIZON - STAND_TOP));
-        ctx.globalAlpha = bright * (0.5 + r() * 0.5);
-        ctx.fillStyle = clothes[Math.floor(r() * clothes.length)];
-        ctx.fillRect(x, y - lift + r(), 1.5, 1.6);
+    // two tiers of crowd with a concourse of lit boxes between them
+    ctx.fillStyle = "#0b1716";
+    ctx.beginPath();
+    ctx.moveTo(0, STAND_TOP - rise(0));
+    for (let x = 0; x <= W; x += 6) ctx.lineTo(x, STAND_TOP - rise(x));
+    ctx.lineTo(W, HORIZON);
+    ctx.lineTo(0, HORIZON);
+    ctx.fill();
+    const clothes = ["#c9b39a", "#a57c5c", "#e8e2d2", "#7d93a8", "#b35252", LIME, "#586b7d", "#d9a441", "#8e5a7a", "#3f6e8c", "#efefef", "#6a8f5e"];
+    for (const [top, bottom, bright] of [
+      [STAND_TOP + 2, 104, 0.6],
+      [111, STAND_BOTTOM, 0.95],
+    ]) {
+      for (let y = top; y < bottom; y += 2.1) {
+        for (let x = r() * 2; x < W; x += 2 + r() * 0.9) {
+          if (r() < 0.07) continue;
+          const lift = rise(x) * ((HORIZON - y) / (HORIZON - STAND_TOP));
+          ctx.globalAlpha = bright * (0.5 + r() * 0.5);
+          ctx.fillStyle = clothes[Math.floor(r() * clothes.length)];
+          ctx.fillRect(x, y - lift + r(), 1.5, 1.6);
+        }
+      }
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = "rgba(0,0,0,.5)";
+      for (let x = 22; x < W; x += 45) ctx.fillRect(x, top - rise(x), 1.3, bottom - top);
+    }
+    for (let x = 0; x < W; x += 6) {
+      const lift = rise(x) * 0.6;
+      ctx.fillStyle = "#0a1213";
+      ctx.fillRect(x, 104 - lift, 6, 7);
+      if ((x / 6) % 2 === 0) {
+        ctx.fillStyle = `rgba(255,222,160,${0.25 + r() * 0.35})`;
+        ctx.fillRect(x + 1, 105.5 - lift, 4.5, 3);
       }
     }
-    ctx.globalAlpha = 1;
-    ctx.fillStyle = "rgba(0,0,0,.5)";
-    for (let x = 22; x < W; x += 45) ctx.fillRect(x, top - rise(x), 1.3, bottom - top);
-  }
-  for (let x = 0; x < W; x += 6) {
-    const lift = rise(x) * 0.6;
-    ctx.fillStyle = "#0a1213";
-    ctx.fillRect(x, 104 - lift, 6, 7);
-    if ((x / 6) % 2 === 0) {
-      ctx.fillStyle = `rgba(255,222,160,${0.25 + r() * 0.35})`;
-      ctx.fillRect(x + 1, 105.5 - lift, 4.5, 3);
-    }
-  }
-  ctx.fillStyle = "rgba(4,12,16,.2)";
-  ctx.fillRect(0, STAND_TOP - 16, W, HORIZON - STAND_TOP + 16);
-  ctx.fillStyle = "#07090b"; // sight screen behind the far stumps
-  ctx.fillRect(CX - 27, 106, 54, 35);
-  ctx.strokeStyle = "#26323a";
-  ctx.strokeRect(CX - 27, 106, 54, 35);
+    ctx.fillStyle = "rgba(4,12,16,.2)";
+    ctx.fillRect(0, STAND_TOP - 16, W, HORIZON - STAND_TOP + 16);
+    ctx.fillStyle = "#07090b"; // sight screen behind the far stumps
+    ctx.fillRect(CX - 27, 106, 54, 35);
+    ctx.strokeStyle = "#26323a";
+    ctx.strokeRect(CX - 27, 106, 54, 35);
 
-  // floodlights
-  for (const x of [34, 122, 238, 326]) {
-    const y = 24 - rise(x) * 0.5;
-    ctx.fillStyle = "#0a1218";
-    ctx.fillRect(x - 1.3, y + 8, 2.6, 46);
-    g = ctx.createLinearGradient(0, y, 0, HORIZON + 120);
-    g.addColorStop(0, "rgba(255,248,215,.09)");
-    g.addColorStop(1, "rgba(255,248,215,0)");
-    ctx.fillStyle = g;
-    ctx.beginPath();
-    ctx.moveTo(x - 12, y);
-    ctx.lineTo(x + 12, y);
-    ctx.lineTo(x + 110, HORIZON + 120);
-    ctx.lineTo(x - 110, HORIZON + 120);
-    ctx.fill();
-    g = ctx.createRadialGradient(x, y, 2, x, y, 58);
-    g.addColorStop(0, "rgba(255,250,225,.8)");
-    g.addColorStop(0.25, "rgba(255,248,215,.28)");
-    g.addColorStop(1, "rgba(255,248,215,0)");
-    ctx.fillStyle = g;
-    ctx.fillRect(x - 58, y - 58, 116, 116);
-    ctx.fillStyle = "#18232b";
-    ctx.fillRect(x - 15, y - 8, 30, 16);
-    ctx.fillStyle = "#fffdf0";
-    for (let i = 0; i < 6; i++) for (let j = 0; j < 3; j++) disc(ctx, x - 11.5 + i * 4.6, y - 4.5 + j * 4.5, 1.5);
-    g = ctx.createLinearGradient(x - 70, 0, x + 70, 0);
-    g.addColorStop(0, "rgba(255,255,255,0)");
-    g.addColorStop(0.5, "rgba(255,255,255,.5)");
-    g.addColorStop(1, "rgba(255,255,255,0)");
-    ctx.fillStyle = g;
-    ctx.fillRect(x - 70, y - 0.5, 140, 1);
+    // floodlights
+    for (const x of [34, 122, 238, 326]) {
+      const y = 24 - rise(x) * 0.5;
+      ctx.fillStyle = "#0a1218";
+      ctx.fillRect(x - 1.3, y + 8, 2.6, 46);
+      g = ctx.createLinearGradient(0, y, 0, HORIZON + 120);
+      g.addColorStop(0, "rgba(255,248,215,.09)");
+      g.addColorStop(1, "rgba(255,248,215,0)");
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.moveTo(x - 12, y);
+      ctx.lineTo(x + 12, y);
+      ctx.lineTo(x + 110, HORIZON + 120);
+      ctx.lineTo(x - 110, HORIZON + 120);
+      ctx.fill();
+      g = ctx.createRadialGradient(x, y, 2, x, y, 58);
+      g.addColorStop(0, "rgba(255,250,225,.8)");
+      g.addColorStop(0.25, "rgba(255,248,215,.28)");
+      g.addColorStop(1, "rgba(255,248,215,0)");
+      ctx.fillStyle = g;
+      ctx.fillRect(x - 58, y - 58, 116, 116);
+      ctx.fillStyle = "#18232b";
+      ctx.fillRect(x - 15, y - 8, 30, 16);
+      ctx.fillStyle = "#fffdf0";
+      for (let i = 0; i < 6; i++) for (let j = 0; j < 3; j++) disc(ctx, x - 11.5 + i * 4.6, y - 4.5 + j * 4.5, 1.5);
+      g = ctx.createLinearGradient(x - 70, 0, x + 70, 0);
+      g.addColorStop(0, "rgba(255,255,255,0)");
+      g.addColorStop(0.5, "rgba(255,255,255,.5)");
+      g.addColorStop(1, "rgba(255,255,255,0)");
+      ctx.fillStyle = g;
+      ctx.fillRect(x - 70, y - 0.5, 140, 1);
+    }
+
   }
 
   // advertising boards
@@ -279,11 +292,11 @@ export function makeBackdrop(dpr) {
 }
 
 // Camera flashes in the stands, and a shimmer when the crowd is up.
-export function drawCrowdFx(ctx, cheering) {
+export function drawCrowdFx(ctx, cheering, photo) {
   const n = cheering ? 26 : Math.random() < 0.25 ? 1 : 0;
   for (let i = 0; i < n; i++) {
     const x = Math.random() * W,
-      y = STAND_TOP + 4 + Math.random() * (STAND_BOTTOM - STAND_TOP - 6) - rise(x) * 0.5;
+      y = photo ? 112 + Math.random() * 24 : STAND_TOP + 4 + Math.random() * (STAND_BOTTOM - STAND_TOP - 6) - rise(x) * 0.5;
     ctx.fillStyle = cheering && Math.random() < 0.5 ? LIME : "#ffffff";
     ctx.globalAlpha = 0.5 + Math.random() * 0.5;
     ctx.fillRect(x, y, 1.8, 1.8);
