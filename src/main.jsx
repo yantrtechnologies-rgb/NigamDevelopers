@@ -36,8 +36,11 @@ const db = configured
       import.meta.env.VITE_SUPABASE_ANON_KEY,
     )
   : null;
-const photo =
-  "https://images.unsplash.com/photo-1540747913346-19e32dc3e97e?auto=format&fit=crop&w=1800&q=85";
+// The hero photo in three sizes, so phones don't download the desktop one. index.html preloads the same set.
+const photoAt = (width, quality) =>
+  `https://images.unsplash.com/photo-1540747913346-19e32dc3e97e?auto=format&fit=crop&w=${width}&q=${quality}`;
+const photo = photoAt(1800, 85),
+  photoSet = `${photoAt(800, 75)} 800w, ${photoAt(1200, 80)} 1200w, ${photo} 1800w`;
 const today = () =>
   new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(
     new Date(),
@@ -564,7 +567,9 @@ function App() {
       <>
         <header>
           <a className="brand" href="/">
-            <img className="brand-logo" src="/nigam-logo.png" alt="Nigam Developers logo" />
+            <img className="brand-logo" src="/nigam-logo-small.webp"
+            width="64"
+            height="51" alt="Nigam Developers logo" />
             Nigam&apos;s Turf
           </a>
           <a className="plain" href="/">Back to website</a>
@@ -578,7 +583,9 @@ function App() {
         <a className="brand" href="#">
           <img
             className="brand-logo"
-            src="/nigam-logo.png"
+            src="/nigam-logo-small.webp"
+            width="64"
+            height="51"
             alt="Nigam Developers logo"
           />
           Nigam's Turf
@@ -616,21 +623,25 @@ function App() {
           <img
             className="hero-image"
             src={photo}
-            alt="Floodlit cricket stadium with a lush green playing field"
+            srcSet={photoSet}
+            sizes="100vw"
+            fetchPriority="high"
+            alt="Floodlit cricket ground at night"
           />
           <div className="hero-shade" />
           <div className="hero-content">
-            <div className="eyebrow">
-              <span /> SAMBALPUR’S NEW HOME OF CRICKET
-            </div>
+            {/* The small line sits inside the heading so search engines read "Sambalpur" and "cricket" in it. */}
             <h1>
+              <span className="eyebrow">
+                <span /> SAMBALPUR’S NEW HOME OF CRICKET
+              </span>
               Less scrolling.
               <br />
               More <em>scoring.</em>
             </h1>
             <p>
               Your squad. A perfect pitch. A game worth showing up for.
-              <br className="desktop" /> Book your next innings at Nigam's Turf.
+              <br className="desktop" /> Book Nigam's Turf, a floodlit cricket turf in Sambalpur, by the hour.
             </p>
             <button className="lime" onClick={book}>
               Let’s play <ArrowUpRight size={19} />
@@ -1036,7 +1047,9 @@ Bowl two overs, then chase the target, in 3D on your phone. Sign in
         <a className="brand" href="#">
           <img
             className="brand-logo"
-            src="/nigam-logo.png"
+            src="/nigam-logo-small.webp"
+            width="64"
+            height="51"
             alt="Nigam Developers logo"
           />
           Nigam's Turf
@@ -1053,7 +1066,7 @@ Bowl two overs, then chase the target, in 3D on your phone. Sign in
             <span>Made for the love of the game.</span>
             <span className="powered-by" aria-label="Powered by Xolnet">
               <small>Powered by</small>
-              <img src="/xolnet.png" alt="Xolnet" />
+              <img src="/xolnet-small.webp" alt="Xolnet" width="74" height="74" loading="lazy" />
             </span>
           </span>
         </p>

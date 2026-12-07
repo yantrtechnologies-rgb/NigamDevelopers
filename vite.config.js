@@ -1,14 +1,20 @@
-import { copyFileSync, mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { defineConfig } from "vite";
 
 // GitHub Pages serves static files only, so /login needs its own index.html.
+// It is the owner's sign-in page: no public content, and search engines are told not to list it.
 const ownerLoginPage = () => ({
   name: "owner-login-page",
   closeBundle() {
-    const out = resolve("dist");
+    const out = resolve("dist"),
+      page = readFileSync(resolve(out, "index.html"), "utf8")
+        .replace(/<!--prerender-->[\s\S]*<!--\/prerender-->/, "")
+        .replace(/<script type="application\/ld\+json">[\s\S]*?<\/script>/, "")
+        .replace(/<meta name="robots"[^>]*>/, '<meta name="robots" content="noindex,nofollow" />')
+        .replace(/<title>[^<]*<\/title>/, "<title>Owner sign-in | Nigam's Turf</title>");
     mkdirSync(resolve(out, "login"), { recursive: true });
-    copyFileSync(resolve(out, "index.html"), resolve(out, "login/index.html"));
+    writeFileSync(resolve(out, "login/index.html"), page);
   },
 });
 
