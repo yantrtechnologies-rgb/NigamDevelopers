@@ -1,7 +1,5 @@
 import React, { useState, useEffect, useRef } from "react";
 import { createRoot } from "react-dom/client";
-import { createClient } from "@supabase/supabase-js";
-import QRCode from "qrcode";
 import {
   ArrowUpRight,
   ArrowRight,
@@ -30,12 +28,31 @@ const CricketGame = React.lazy(() => import("./CricketGame.jsx"));
 const configured = !!(
   import.meta.env.VITE_SUPABASE_URL && import.meta.env.VITE_SUPABASE_ANON_KEY
 );
-const db = configured
-  ? createClient(
-      import.meta.env.VITE_SUPABASE_URL,
-      import.meta.env.VITE_SUPABASE_ANON_KEY,
-    )
-  : null;
+// The Supabase client is a large script, so it is only downloaded when someone signs in, books,
+// or comes back with a saved sign-in. Until then `db` is null and slots load with a plain request.
+let db = null,
+  dbLoading = null,
+  onSession = () => {};
+function needDb() {
+  if (!configured) return Promise.resolve(null);
+  dbLoading ||= import("@supabase/supabase-js").then(({ createClient }) => {
+    db = createClient(import.meta.env.VITE_SUPABASE_URL, import.meta.env.VITE_SUPABASE_ANON_KEY);
+    db.auth.onAuthStateChange((_, session) => onSession(session));
+    return db;
+  });
+  return dbLoading;
+}
+// True when this browser has a saved sign-in, or is returning from a sign-in link.
+function mayBeSignedIn() {
+  try {
+    return (
+      /access_token=|error_description=|[?&]code=/.test(window.location.href) ||
+      Object.keys(localStorage).some((key) => /^sb-.+-auth-token/.test(key))
+    );
+  } catch {
+    return true;
+  }
+}
 // The hero photo in three sizes, so phones don't download the desktop one. index.html preloads the same set.
 const photoAt = (width, quality) =>
   `https://images.unsplash.com/photo-1540747913346-19e32dc3e97e?auto=format&fit=crop&w=${width}&q=${quality}`;
@@ -144,16 +161,16 @@ function App() {
           : s.status,
     }));
   useEffect(() => {
-    if (!db) return;
-    db.auth.getSession().then(async ({ data }) => {
+    onSession = setSession;
+    if (!configured || !(isOwnerPage || mayBeSignedIn())) return;
+    needDb().then(async () => {
+      const { data } = await db.auth.getSession();
       setSession(data.session);
       if (isOwnerPage && data.session) {
         const dashboard = await db.rpc("admin_dashboard");
         if (!dashboard.error) setAdminData(dashboard.data);
       }
     });
-    const { data } = db.auth.onAuthStateChange((_, s) => setSession(s));
-    return () => data.subscription.unsubscribe();
   }, []);
   // Turf Points are earned in the Super Over game and spent as a booking discount.
   async function loadPoints() {
@@ -173,18 +190,33 @@ function App() {
     setPoints((p) => p && { ...p, balance: data.balance, scored_today: data.scored_today });
     return data;
   }
+  // Availability is public, so it is fetched directly without waiting for the Supabase client.
   async function refresh() {
-    if (!db || isOwnerPage) return;
+    if (!configured || isOwnerPage) return;
     setLoading(true);
-    const { data, error } = await db.rpc("available_slots", { p_date: date });
-    setSlots(data || []);
-    setMessage(error?.message || "");
+    let rows = null,
+      problem = "";
+    try {
+      const key = import.meta.env.VITE_SUPABASE_ANON_KEY,
+        response = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/rest/v1/rpc/available_slots`, {
+          method: "POST",
+          headers: { apikey: key, Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+          body: JSON.stringify({ p_date: date }),
+        }),
+        body = await response.json();
+      if (response.ok) rows = body;
+      else problem = body?.message || "Could not load availability.";
+    } catch {
+      problem = "Could not load availability. Check your connection.";
+    }
+    setSlots(Array.isArray(rows) ? rows : []);
+    setMessage(problem);
     setLoading(false);
   }
   useEffect(() => {
     setTime(null);
     refresh();
-    if (!db) return;
+    if (!configured) return;
     const timer = setInterval(refresh, 15000);
     return () => clearInterval(timer);
   }, [date]);
@@ -225,6 +257,7 @@ function App() {
     setMessage("");
     setMenu(false);
     setModal(m);
+    if (m !== "confirmation") needDb(); // start the download while the person reads the form
     if (m === "bookings") loadBookings(m);
   }
   async function loadBookings(m) {
@@ -238,6 +271,7 @@ function App() {
   }
   async function login(e) {
     e.preventDefault();
+    await needDb();
     if (!db) {
       setMessage(
         "Online sign-in will be available once Supabase is connected.",
@@ -283,6 +317,7 @@ function App() {
   }
   async function checkout(e) {
     e.preventDefault();
+    await needDb();
     if (!db) {
       setMessage(
         "Online booking is not open yet. No slot has been reserved and no payment will be collected.",
@@ -355,7 +390,7 @@ function App() {
             setBookingConfirmation(confirmation);
             loadPoints();
             setBookingQr(
-              await QRCode.toDataURL(bookingQrPayload(confirmation.reference), {
+              await (await import("qrcode")).default.toDataURL(bookingQrPayload(confirmation.reference), {
                 width: 280,
                 margin: 2,
                 color: { dark: "#173e2b", light: "#ffffff" },
@@ -411,6 +446,7 @@ function App() {
   }
   async function adminLogin(e) {
     e.preventDefault();
+    await needDb();
     setBusy(true);
     const adminEmail = `${adminId.trim().toLowerCase()}@nigamsturf.local`;
     const { error } = await db.auth.signInWithPassword({

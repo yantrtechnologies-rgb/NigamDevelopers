@@ -18,4 +18,14 @@ const ownerLoginPage = () => ({
   },
 });
 
-export default defineConfig({ plugins: [ownerLoginPage()] });
+export default defineConfig({
+  plugins: [ownerLoginPage()],
+  build: {
+    rollupOptions: {
+      output: {
+        // React changes rarely, so it gets its own file that browsers keep cached across site updates.
+        manualChunks: (id) => (/node_modules[\\/](react|react-dom|scheduler)[\\/]/.test(id) ? "react" : undefined),
+      },
+    },
+  },
+});
