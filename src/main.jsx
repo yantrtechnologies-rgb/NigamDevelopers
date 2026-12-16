@@ -181,6 +181,23 @@ function App() {
   useEffect(() => {
     loadPoints();
   }, [session?.user?.id]);
+  // The phone's Back button closes the game or a pop-up instead of leaving the site:
+  // opening one adds a step to the browser's history, and going back removes it.
+  const overlayOpen = gameOpen || !!modal;
+  useEffect(() => {
+    if (!overlayOpen) return;
+    window.history.scrollRestoration = "manual"; // stay where the visitor was on the page
+    window.history.pushState({ overlay: true }, "");
+    const close = () => {
+      setGameOpen(false);
+      setModal(null);
+    };
+    window.addEventListener("popstate", close);
+    return () => {
+      window.removeEventListener("popstate", close);
+      if (window.history.state?.overlay) window.history.back(); // closed with a button: drop the extra step
+    };
+  }, [overlayOpen]);
   async function awardPoints(result) {
     if (!db || !session) return null;
     const { data, error } = await db.rpc("award_game_points", {
