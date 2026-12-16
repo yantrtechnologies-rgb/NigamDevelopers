@@ -43,6 +43,41 @@
       imagesizes="100vw"
     />
 
+    <!-- Opening animation: the logo zooms in, then out, and the cover fades to reveal the site.
+         It is plain CSS so it starts at once, before the app's script has loaded. -->
+    <link rel="preload" as="image" href="/nigam-logo-intro.webp" />
+    <style>
+      #splash {
+        position: fixed;
+        inset: 0;
+        z-index: 100;
+        display: grid;
+        place-items: center;
+        background: #fafbf7;
+        animation: splash-away 0.45s ease-in 1.75s forwards;
+      }
+      #splash img {
+        width: min(220px, 52vw);
+        height: auto;
+        border-radius: 14px;
+        box-shadow: 0 18px 50px #193b2430;
+        animation: splash-logo 1.75s cubic-bezier(0.3, 0.1, 0.3, 1) forwards;
+      }
+      @keyframes splash-logo {
+        0% { transform: scale(0.55); opacity: 0; }
+        18% { opacity: 1; }
+        58% { transform: scale(1.6); opacity: 1; }
+        100% { transform: scale(0.92); opacity: 1; }
+      }
+      @keyframes splash-away {
+        to { opacity: 0; visibility: hidden; }
+      }
+      /* People who ask their device for less motion get the site straight away. */
+      @media (prefers-reduced-motion: reduce) {
+        #splash { display: none; }
+      }
+    </style>
+
     <!-- Business details for search engines. Keep prices, hours and FAQs in step with src/main.jsx. -->
     
     <script type="module" crossorigin src="/assets/index-6VhuhIJ1.js"></script>
@@ -50,6 +85,9 @@
     <link rel="stylesheet" crossorigin href="/assets/index-DoBqiRZS.css">
   </head>
   <body>
+    <div id="splash" aria-hidden="true" onanimationend="if (event.animationName === 'splash-away') this.remove()">
+      <img src="/nigam-logo-intro.webp" alt="" width="420" height="333" />
+    </div>
     <div id="root">
       
     </div>
