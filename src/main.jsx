@@ -92,6 +92,7 @@ function App() {
     [message, setMessage] = useState(""),
     [session, setSession] = useState(null),
     [bookings, setBookings] = useState([]),
+    [bookingsState, setBookingsState] = useState("loading"), // loading | ready | failed
     [email, setEmail] = useState(""),
     [code, setCode] = useState(""),
     [codeSent, setCodeSent] = useState(false),
@@ -180,7 +181,15 @@ function App() {
   }
   useEffect(() => {
     loadPoints();
+    setBookings([]);
+    setBookingsState("loading");
+    if (!isOwnerPage) loadBookings();
   }, [session?.user?.id]);
+  // Confirmed games that haven't finished yet, soonest first, for the panel at the top of the page.
+  const startOf = (b) => new Date(`${b.booking_date}T${b.start_time}+05:30`).getTime();
+  const upcoming = bookings
+    .filter((b) => b.status === "confirmed" && startOf(b) + b.duration_minutes * 60000 > Date.now())
+    .sort((a, b) => startOf(a) - startOf(b));
   // The phone's Back button closes the game or a pop-up instead of leaving the site:
   // opening one adds a step to the browser's history, and going back removes it.
   const overlayOpen = gameOpen || !!modal;
@@ -282,9 +291,14 @@ function App() {
     const { data, error } = await db
       .from("bookings")
       .select("*")
+      .eq("user_id", session.user.id) // an owner can read every booking; this list is only their own
       .order("created_at", { ascending: false });
+    setBookingsState(error ? "failed" : "ready");
+    if (error) {
+      if (m) setMessage(error.message);
+      return;
+    }
     setBookings(data || []);
-    if (error) setMessage(error.message);
   }
   async function login(e) {
     e.preventDefault();
@@ -312,6 +326,7 @@ function App() {
       setCodeSent(false);
       setMessage("");
       setModal(null);
+      if (!time) window.scrollTo({ top: 0 }); // show My bookings, unless they are part-way through booking a slot
       return;
     }
     const destination = authMethod === "phone" ? `+91${phone}` : email;
@@ -406,6 +421,7 @@ function App() {
             };
             setBookingConfirmation(confirmation);
             loadPoints();
+            loadBookings();
             setBookingQr(
               await (await import("qrcode")).default.toDataURL(bookingQrPayload(confirmation.reference), {
                 width: 280,
@@ -654,9 +670,10 @@ function App() {
         </nav>
         <div className="nav-right">
           <button
-            className="plain"
+            className={session ? "my-bookings" : "plain"}
             onClick={() => open(session ? "bookings" : "login")}
           >
+            {session && <CalendarDays size={15} />}
             {session ? "My bookings" : "Log in"}
           </button>
           <button className="green small" onClick={book}>
@@ -672,6 +689,50 @@ function App() {
         </div>
       </header>
       <main>
+        {session && (
+          <section className="my-games" aria-label="My bookings">
+            <div className="my-games-top">
+              <h2>My bookings</h2>
+              <button className="plain" onClick={() => open("bookings")}>
+                View all <ArrowRight size={14} />
+              </button>
+            </div>
+            {upcoming.length ? (
+              <div className="my-games-list">
+                {upcoming.slice(0, 3).map((b) => (
+                  <article key={b.id}>
+                    <b>
+                      {new Date(startOf(b)).toLocaleString("en-IN", {
+                        timeZone: "Asia/Kolkata",
+                        weekday: "short",
+                        day: "numeric",
+                        month: "short",
+                        hour: "numeric",
+                        minute: "2-digit",
+                      })}
+                    </b>
+                    <span>
+                      {b.duration_minutes} minutes · {b.reference}
+                    </span>
+                  </article>
+                ))}
+              </div>
+            ) : (
+              <p>
+                {bookingsState === "loading"
+                  ? "Loading your bookings…"
+                  : bookingsState === "failed"
+                    ? "Your bookings could not be loaded. Tap View all to try again."
+                    : "You have no upcoming bookings."}
+                {bookingsState === "ready" && (
+                  <button className="plain" onClick={book}>
+                    Book a slot <ArrowRight size={14} />
+                  </button>
+                )}
+              </p>
+            )}
+          </section>
+        )}
         <section className="hero">
           <img
             className="hero-image"
