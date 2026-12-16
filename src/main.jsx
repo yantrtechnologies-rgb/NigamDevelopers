@@ -505,15 +505,15 @@ function App() {
       return;
     }
     setBusy(true);
-    const { error } = await db.rpc("submit_booking_request", {
-      p_name: name,
-      p_mobile: phone,
-      p_date: requestDate || null,
-      p_message: request,
+    // Saves the request and emails the venue.
+    const { error } = await db.functions.invoke("special-request", {
+      body: { name, mobile: phone, date: requestDate || null, message: request },
     });
+    // The function explains a refusal in its reply; the error itself only says the call failed.
+    const reason = error && (await error.context?.json?.().catch(() => null))?.error;
     setBusy(false);
     if (error) {
-      setMessage(error.message);
+      setMessage(reason || "Your request could not be sent. Please try again.");
       return;
     }
     setMessage("");
