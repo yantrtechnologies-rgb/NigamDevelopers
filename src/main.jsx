@@ -161,6 +161,12 @@ function App() {
           ? "unavailable"
           : s.status,
     }));
+  // The start-time drop-down lists only times that can be booked for the chosen length.
+  const openTimes = displayedSlots.filter((s) => !configured || s.status === "available"),
+    // Null once someone else takes the time, so Continue can't offer a slot the list no longer shows.
+    chosen = openTimes.find((s) => s.start_time === time?.start_time) || null,
+    hourOf = (s) => Number(s.start_time.slice(0, 2)),
+    clock = (s) => `${hourOf(s) % 12 || 12}:${s.start_time.slice(3, 5)} ${hourOf(s) < 12 ? "AM" : "PM"}`;
   useEffect(() => {
     onSession = setSession;
     if (!configured || !(isOwnerPage || mayBeSignedIn())) return;
@@ -241,6 +247,7 @@ function App() {
   }
   useEffect(() => {
     setTime(null);
+    setSlots([]); // don't offer the previous date's times while the new ones load
     refresh();
     if (!configured) return;
     const timer = setInterval(refresh, 15000);
@@ -813,10 +820,42 @@ function App() {
               >
                 {[60, 90, 120].map((n) => (
                   <option key={n} value={n}>
-                    {n / 60} {n === 60 ? "hour" : "hours"}{" "}
-                    {n === 60 ? "· A quick innings" : ""}
+                    {n / 60} {n === 60 ? "hour" : "hours"}
                   </option>
                 ))}
+              </select>
+            </label>
+            <label className="start-time">
+              <span>
+                <Clock size={15} /> START TIME (IST)
+              </span>
+              <select
+                aria-label="Start time"
+                value={chosen?.start_time || ""}
+                disabled={!openTimes.length}
+                onChange={(e) => setTime(openTimes.find((s) => s.start_time === e.target.value) || null)}
+              >
+                <option value="">
+                  {openTimes.length ? "Choose a time" : loading ? "Checking times…" : "No times available"}
+                </option>
+                {[
+                  ["Morning", 0, 12],
+                  ["Afternoon", 12, 17],
+                  ["Evening", 17, 24],
+                ].map(([part, from, to]) => {
+                  const times = openTimes.filter((s) => hourOf(s) >= from && hourOf(s) < to);
+                  return (
+                    times.length > 0 && (
+                      <optgroup key={part} label={part}>
+                        {times.map((s) => (
+                          <option key={s.start_time} value={s.start_time}>
+                            {clock(s)}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )
+                  );
+                })}
               </select>
             </label>
             <label>
@@ -824,44 +863,12 @@ function App() {
                 <MapPin size={15} /> YOUR GROUND
               </span>
               <select aria-label="Facility">
-                <option>Nigam's Turf · Sambalpur</option>
+                <option>Nigam's Turf</option>
               </select>
             </label>
           </div>
-          <div className="slots-heading">
-            <b>
-              Choose your starting time <span>IST</span>
-            </b>
-            <div className="legend">
-              <span>
-                <i /> Available
-              </span>
-              <span>
-                <i className="booked" /> Booked
-              </span>
-              <span>
-                <i className="held" /> Reserved
-              </span>
-            </div>
-          </div>
-          <div className="slots">
-            {displayedSlots.map((s) => (
-              <button
-                key={s.start_time}
-                disabled={configured && s.status !== "available"}
-                className={`slot ${s.status} ${time?.start_time === s.start_time ? "selected" : ""}`}
-                onClick={() => setTime(s)}
-              >
-                {+s.start_time.slice(0, 2) % 12 || 12}:
-                {s.start_time.slice(3, 5)}{" "}
-                {+s.start_time.slice(0, 2) < 12 ? "AM" : "PM"}
-                {time?.start_time === s.start_time && <Check size={13} />}
-              </button>
-            ))}
-          </div>
-          {loading && <p>Checking availability…</p>}
-          {configured && !loading && !slots.length && (
-            <p>No slots available for this date.</p>
+          {configured && !loading && !openTimes.length && (
+            <p className="no-times">No start times are available for this date and length. Try another date or a shorter game.</p>
           )}
           <div className="booking-footer">
             <span>
@@ -872,12 +879,12 @@ function App() {
             </span>
             <button
               className="green"
-              disabled={!time}
+              disabled={!chosen}
               onClick={() => open("checkout")}
             >
-              {time
+              {chosen
                 ? `Continue · ₹${price.toLocaleString("en-IN")}`
-                : "Select a time slot"}{" "}
+                : "Choose a start time"}{" "}
               <ArrowRight size={17} />
             </button>
           </div>
