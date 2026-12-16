@@ -104,6 +104,11 @@ function App() {
     [bookingConfirmation, setBookingConfirmation] = useState(null),
     [bookingQr, setBookingQr] = useState(""),
     [busy, setBusy] = useState(false),
+    [request, setRequest] = useState(""), // the special-request text, kept while the person signs in
+    [requestDate, setRequestDate] = useState(""),
+    [requestSent, setRequestSent] = useState(false),
+    [requestAfterLogin, setRequestAfterLogin] = useState(false),
+    [adminRequests, setAdminRequests] = useState(null), // null until loaded
     [gameOpen, setGameOpen] = useState(false),
     [points, setPoints] = useState(null),
     [usePoints, setUsePoints] = useState(true);
@@ -175,7 +180,10 @@ function App() {
       setSession(data.session);
       if (isOwnerPage && data.session) {
         const dashboard = await db.rpc("admin_dashboard");
-        if (!dashboard.error) setAdminData(dashboard.data);
+        if (!dashboard.error) {
+          setAdminData(dashboard.data);
+          loadRequests();
+        }
       }
     });
   }, []);
@@ -290,6 +298,7 @@ function App() {
     setMessage("");
     setMenu(false);
     setModal(m);
+    setRequestAfterLogin(false);
     if (m !== "confirmation") needDb(); // start the download while the person reads the form
     if (m === "bookings") loadBookings(m);
   }
@@ -332,6 +341,11 @@ function App() {
       setCode("");
       setCodeSent(false);
       setMessage("");
+      if (requestAfterLogin) {
+        setRequestAfterLogin(false);
+        setModal("request"); // back to the request they were writing
+        return;
+      }
       setModal(null);
       if (!time) window.scrollTo({ top: 0 }); // show My bookings, unless they are part-way through booking a slot
       return;
@@ -473,6 +487,50 @@ function App() {
     );
     loadBookings();
   }
+  function openRequest() {
+    setRequestSent(false);
+    setRequestDate(date);
+    open("request");
+  }
+  async function sendRequest(e) {
+    e.preventDefault();
+    await needDb();
+    if (!db) {
+      setMessage("Requests are not open yet.");
+      return;
+    }
+    if (!session) {
+      open("login");
+      setRequestAfterLogin(true);
+      return;
+    }
+    setBusy(true);
+    const { error } = await db.rpc("submit_booking_request", {
+      p_name: name,
+      p_mobile: phone,
+      p_date: requestDate || null,
+      p_message: request,
+    });
+    setBusy(false);
+    if (error) {
+      setMessage(error.message);
+      return;
+    }
+    setMessage("");
+    setRequest("");
+    setRequestSent(true);
+  }
+  async function loadRequests() {
+    const { data, error } = await db.rpc("admin_booking_requests");
+    setAdminRequests(error ? null : data);
+  }
+  async function setRequestStatus(id, status) {
+    setBusy(true);
+    const { error } = await db.rpc("admin_set_request_status", { p_request: id, p_status: status });
+    setBusy(false);
+    if (error) setMessage(error.message);
+    else await loadRequests();
+  }
   async function loadAdmin() {
     const { data, error } = await db.rpc("admin_dashboard");
     if (error) {
@@ -482,6 +540,7 @@ function App() {
     }
     setAdminData(data);
     setMessage("");
+    loadRequests();
     return true;
   }
   async function adminLogin(e) {
@@ -612,6 +671,21 @@ function App() {
                     <h3>Active blocks</h3><div className="admin-list">{!adminData.blocks.length ? <p>No blocked periods.</p> : adminData.blocks.map((b) => <article key={b.id}><span><strong>{new Date(b.start_at).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" })}</strong> – {new Date(b.end_at).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" })}<br />Reason: {b.reason}</span><button className="plain" onClick={() => removeBlock(b.id)}>Remove</button></article>)}</div>
                   </div>
                 </div>
+                <section className="admin-scanner">
+                  <h3>Special requests{adminRequests?.some((r) => r.status === "new") ? ` (${adminRequests.filter((r) => r.status === "new").length} new)` : ""}</h3>
+                  <p>Customers asking for longer games or other times. Call them, then create the booking above if you agree.</p>
+                  <button className="outline" type="button" onClick={loadRequests}>Refresh requests</button>
+                  <div className="admin-requests">
+                    {adminRequests === null ? <p>Requests could not be loaded yet.</p> : !adminRequests.length ? <p>No special requests yet.</p> : adminRequests.map((r) => (
+                      <article key={r.id} className={r.status}>
+                        <b>{r.customer_name} · <a href={`tel:+91${r.mobile}`}>{r.mobile}</a></b>
+                        <p className="request-text">{r.message}</p>
+                        <span>{r.preferred_date ? `For ${r.preferred_date} · ` : ""}Sent {new Date(r.created_at).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" })}{r.email ? ` · ${r.email}` : ""}</span>
+                        <button className="plain" type="button" disabled={busy} onClick={() => setRequestStatus(r.id, r.status === "new" ? "done" : "new")}>{r.status === "new" ? "Mark as done" : "Done · reopen"}</button>
+                      </article>
+                    ))}
+                  </div>
+                </section>
                 <section className="admin-scanner">
                   <h3>Scan booking QR</h3>
                   <p>Scan the customer's booking QR or enter its reference to view the confirmed booking.</p>
@@ -870,6 +944,12 @@ function App() {
           {configured && !loading && !openTimes.length && (
             <p className="no-times">No start times are available for this date and length. Try another date or a shorter game.</p>
           )}
+          <button type="button" className="request-link" onClick={openRequest}>
+            <span>
+              <b>Need more hours or a different time?</b> Send us a special request.
+            </span>
+            <ArrowRight size={16} />
+          </button>
           <div className="booking-footer">
             <span>
               <ShieldCheck size={16} />{" "}
@@ -1331,6 +1411,66 @@ Bowl two overs, then chase the target, in 3D on your phone. Sign in
                 <button className="green" onClick={() => { setModal(null); setMessage(""); }}>Done</button>
                 <button className="plain" onClick={() => { setModal(null); setMessage(""); setGameOpen(true); }}>Play a Super Over while you wait</button>
               </>
+            ) : modal === "request" ? (
+              <>
+                <span className="overline">SPECIAL REQUEST</span>
+                <h2>{requestSent ? "Request sent." : "Tell us what you need."}</h2>
+                {requestSent ? (
+                  <>
+                    <p>
+                      Thank you. The venue will contact you on +91 {phone}. Your slot is not booked until they confirm
+                      it.
+                    </p>
+                    <button className="green request-done" onClick={() => setModal(null)}>
+                      Done
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <p>For games longer than 2 hours, several slots, or times you can't see in the list.</p>
+                    <form onSubmit={sendRequest}>
+                      <label>
+                        Your request
+                        <textarea
+                          required
+                          minLength={5}
+                          maxLength={1000}
+                          rows={5}
+                          value={request}
+                          placeholder="For example: We need the turf for 4 hours on Saturday, from 4 PM to 8 PM."
+                          onChange={(e) => setRequest(e.target.value)}
+                        />
+                      </label>
+                      <label>
+                        Preferred date (optional)
+                        <input type="date" min={today()} value={requestDate} onChange={(e) => setRequestDate(e.target.value)} />
+                      </label>
+                      <label>
+                        Full name
+                        <input required value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" />
+                      </label>
+                      <label>
+                        Mobile number
+                        <input
+                          required
+                          type="tel"
+                          pattern="[6-9][0-9]{9}"
+                          title="Enter a 10-digit Indian mobile number"
+                          value={phone}
+                          onChange={(e) => setPhone(e.target.value)}
+                          autoComplete="tel-national"
+                        />
+                      </label>
+                      {message && <p className="notice" role="alert">{message}</p>}
+                      <button className="green" disabled={busy}>
+                        {busy ? "Sending…" : session ? "Send request" : "Sign in and send"}
+                        <ArrowRight size={17} />
+                      </button>
+                      <small>This is a request, not a booking. No payment is taken.</small>
+                    </form>
+                  </>
+                )}
+              </>
             ) : modal === "checkout" ? (
               <>
                 <span className="overline">MAKE IT A GAME</span>
@@ -1467,7 +1607,7 @@ Bowl two overs, then chase the target, in 3D on your phone. Sign in
                 )}
               </>
             )}
-            {message && modal !== "login" && modal !== "confirmation" && (
+            {message && !["login", "confirmation", "request"].includes(modal) && (
               <p className="notice" role="status">
                 {message}
               </p>
