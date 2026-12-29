@@ -80,6 +80,18 @@ const nextBookableTime = () => {
     : `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
 };
 const isOwnerPage = ["/login", "/login/"].includes(window.location.pathname);
+// Rs 1,200 an hour before 5 PM and Rs 1,500 an hour from 5 PM. Each half hour is charged at the rate
+// for when it starts. The server charges by the same rule (booking_price_paise in supabase/migrations).
+const DAY_RATE = 1200,
+  EVENING_RATE = 1500,
+  EVENING_FROM = 17 * 60;
+function priceFor(startTime, minutes) {
+  const start = Number(startTime.slice(0, 2)) * 60 + Number(startTime.slice(3, 5));
+  let total = 0;
+  for (let at = start; at < start + minutes; at += 30) total += (at < EVENING_FROM ? DAY_RATE : EVENING_RATE) / 2;
+  return total;
+}
+const rupees = (amount) => `₹${amount.toLocaleString("en-IN")}`;
 const bookingQrPayload = (reference) => `nigamsturf:booking:${reference}`;
 function App() {
   const [date, setDate] = useState(today()),
@@ -128,7 +140,7 @@ function App() {
       reason: "Owner block",
     });
   const scannerRef = useRef(null);
-  const price = Math.floor(duration / 60) * 1200 + (duration % 60 ? 700 : 0);
+  const price = time ? priceFor(time.start_time, duration) : 0;
   // Turf Points: 1 point is ₹1 off, up to a share of the booking. The server makes the final call.
   const maxPoints = points ? Math.min(points.balance, Math.floor((price * points.max_percent) / 100)) : 0,
     pointsToUse = usePoints ? maxPoints : 0;
@@ -923,7 +935,7 @@ function App() {
                       <optgroup key={part} label={part}>
                         {times.map((s) => (
                           <option key={s.start_time} value={s.start_time}>
-                            {clock(s)}
+                            {clock(s)} · {rupees(priceFor(s.start_time, duration))}
                           </option>
                         ))}
                       </optgroup>
@@ -1054,29 +1066,29 @@ function App() {
               </span>
               <h2>Pick your kind of innings.</h2>
             </div>
-            <span className="muted">Transparent pricing. No surprises.</span>
+            <span className="muted">One rate by day, one for evenings under lights.</span>
           </div>
           <div className="packages">
             {[
               [
                 "The quick knock",
                 "1 hour",
-                1200,
+                60,
                 "A little practice. A big refresh.",
               ],
               [
                 "The classic innings",
                 "1.5 hours",
-                1900,
+                90,
                 "More time for the whole squad to play.",
               ],
               [
                 "The long game",
                 "2 hours",
-                2400,
+                120,
                 "Settle in. There’s a match to be won.",
               ],
-            ].map(([title, period, cost, desc], i) => (
+            ].map(([title, period, minutes, desc], i) => (
               <article
                 className={i === 1 ? "package featured" : "package"}
                 key={title}
@@ -1088,7 +1100,8 @@ function App() {
                 <h3>{title}</h3>
                 <p>{desc}</p>
                 <div className="package-price">
-                  ₹{cost.toLocaleString("en-IN")} <span>/ {period}</span>
+                  {rupees(priceFor("05:00", minutes))} <span>/ {period}</span>
+                  <small>{rupees(priceFor("17:00", minutes))} from 5 PM</small>
                 </div>
                 <button
                   className={i === 1 ? "green" : "outline"}
@@ -1104,8 +1117,8 @@ function App() {
             ))}
           </div>
           <p className="pricing-note">
-            Indicative rates · Final availability, pricing and applicable taxes
-            are shown at checkout.
+            {rupees(DAY_RATE)} an hour from 5 AM to 5 PM · {rupees(EVENING_RATE)} an hour from 5 PM to 11 PM. A game
+            that crosses 5 PM pays each rate for its share of the time. Your exact price is shown before you pay.
           </p>
         </section>
         <section id="how" className="section how">
