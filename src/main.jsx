@@ -25,6 +25,9 @@ import {
 } from "lucide-react";
 import "./style.css";
 const CricketGame = React.lazy(() => import("./CricketGame.jsx"));
+import GameTimer, { QrCheckin, CHECKIN_URL } from "./GameTimer.jsx";
+// True when the page was opened by scanning the QR code at the turf.
+const cameFromTurfQr = new URLSearchParams(window.location.search).has("checkin");
 const configured = !!(
   import.meta.env.VITE_SUPABASE_URL && import.meta.env.VITE_SUPABASE_ANON_KEY
 );
@@ -130,6 +133,12 @@ function App() {
     [adminRequests, setAdminRequests] = useState(null), // null until loaded
     [gameOpen, setGameOpen] = useState(false),
     [sport, setSport] = useState("cricket"),
+    [scanOpen, setScanOpen] = useState(false), // the turf QR scanner
+    [checkedIn, setCheckedIn] = useState(null), // the game the customer just checked in to
+    [timerOpen, setTimerOpen] = useState(false),
+    [timerArmed, setTimerArmed] = useState(false), // check-in came from a tap, so the alarm may sound
+    [checkinAfterLogin, setCheckinAfterLogin] = useState(false),
+    [turfQr, setTurfQr] = useState(""),
     [points, setPoints] = useState(null),
     [usePoints, setUsePoints] = useState(true);
   const [adminId, setAdminId] = useState(""),
@@ -195,10 +204,19 @@ function App() {
     clock = (s) => `${hourOf(s) % 12 || 12}:${s.start_time.slice(3, 5)} ${hourOf(s) < 12 ? "AM" : "PM"}`;
   useEffect(() => {
     onSession = setSession;
-    if (!configured || !(isOwnerPage || mayBeSignedIn())) return;
+    if (!configured || !(isOwnerPage || cameFromTurfQr || mayBeSignedIn())) return;
     needDb().then(async () => {
       const { data } = await db.auth.getSession();
       setSession(data.session);
+      if (cameFromTurfQr && !isOwnerPage) {
+        window.history.replaceState(null, "", window.location.pathname); // a reload shouldn't check in again
+        if (data.session) startCheckin(false);
+        else {
+          open("login");
+          setCheckinAfterLogin(true);
+          setMessage("Sign in to start your game timer.");
+        }
+      }
       if (isOwnerPage && data.session) {
         const dashboard = await db.rpc("admin_dashboard");
         if (!dashboard.error) {
@@ -227,7 +245,43 @@ function App() {
     .sort((a, b) => startOf(a) - startOf(b));
   // The phone's Back button closes the game or a pop-up instead of leaving the site:
   // opening one adds a step to the browser's history, and going back removes it.
-  const overlayOpen = gameOpen || !!modal;
+  // The game being played: the one just checked in to, or one checked in earlier that hasn't ended.
+  const activeBooking = bookings.find((b) => b.status === "confirmed" && b.checked_in_at && startOf(b) + b.duration_minutes * 60000 > Date.now() - 5 * 60000);
+  const game =
+    checkedIn ||
+    (activeBooking && {
+      id: activeBooking.id,
+      reference: activeBooking.reference,
+      sport: SPORTS[activeBooking.sport] || "Cricket",
+      starts: startOf(activeBooking),
+      ends: startOf(activeBooking) + activeBooking.duration_minutes * 60000,
+    });
+  // Marks the customer's current booking as checked in and shows its timer.
+  async function startCheckin(fromTap) {
+    setScanOpen(false);
+    await needDb();
+    const { data, error } = await db.rpc("check_in_booking");
+    if (error) {
+      setModal("checkin-problem");
+      setMessage(error.message);
+      return;
+    }
+    setTimerArmed(fromTap);
+    setCheckedIn({
+      id: data.id,
+      reference: data.reference,
+      sport: SPORTS[data.sport] || "Cricket",
+      starts: new Date(data.starts_at).getTime(),
+      ends: new Date(data.ends_at).getTime(),
+    });
+    setModal(null);
+    setTimerOpen(true);
+  }
+  useEffect(() => {
+    if (!adminData || turfQr) return;
+    import("qrcode").then((qr) => qr.default.toDataURL(CHECKIN_URL, { width: 720, margin: 2, color: { dark: "#173e2b", light: "#ffffff" } })).then(setTurfQr);
+  }, [adminData]);
+  const overlayOpen = gameOpen || !!modal || scanOpen || timerOpen;
   useEffect(() => {
     if (!overlayOpen) return;
     window.history.scrollRestoration = "manual"; // stay where the visitor was on the page
@@ -235,6 +289,8 @@ function App() {
     const close = () => {
       setGameOpen(false);
       setModal(null);
+      setScanOpen(false);
+      setTimerOpen(false);
     };
     window.addEventListener("popstate", close);
     return () => {
@@ -320,6 +376,7 @@ function App() {
     setMenu(false);
     setModal(m);
     setRequestAfterLogin(false);
+    setCheckinAfterLogin(false);
     if (m !== "confirmation") needDb(); // start the download while the person reads the form
     if (m === "bookings") loadBookings(m);
   }
@@ -362,6 +419,12 @@ function App() {
       setCode("");
       setCodeSent(false);
       setMessage("");
+      if (checkinAfterLogin) {
+        setCheckinAfterLogin(false);
+        setModal(null);
+        startCheckin(true);
+        return;
+      }
       if (requestAfterLogin) {
         setRequestAfterLogin(false);
         setModal("request"); // back to the request they were writing
@@ -712,6 +775,14 @@ function App() {
                     ))}
                   </div>
                 </section>
+                <section className="admin-scanner turf-qr">
+                  <div>
+                    <h3>Turf check-in QR</h3>
+                    <p>Print this and display it at the turf. Customers scan it with their phone to start their game timer, which warns them when 5 minutes are left.</p>
+                    {turfQr && <a className="outline" href={turfQr} download="nigams-turf-check-in-qr.png"><Download size={16} /> Download QR to print</a>}
+                  </div>
+                  {turfQr && <img src={turfQr} alt="QR code customers scan to start their game timer" />}
+                </section>
                 <section className="admin-scanner">
                   <h3>Scan booking QR</h3>
                   <p>Scan the customer's booking QR or enter its reference to view the confirmed booking.</p>
@@ -731,7 +802,7 @@ function App() {
                     <span>{scannedBooking.status} · {scannedBooking.payment_method} · Paid ₹{((scannedBooking.amount_paid_paise || 0) / 100).toLocaleString("en-IN")}</span>
                   </article>}
                 </section>
-                <h3>All bookings</h3><div className="booking-list admin-bookings">{!adminData.bookings.length ? <p>No bookings yet.</p> : adminData.bookings.map((b) => <article key={b.id}><b>{b.reference || "Payment pending"} · {b.customer_name}</b><p>{b.booking_date} · {String(b.start_time).slice(0, 5)} IST · {b.duration_minutes} minutes · {SPORTS[b.sport] || "Cricket"} · {b.mobile}</p><span>{b.status} · {b.payment_method} · Paid ₹{((b.amount_paid_paise || 0) / 100).toLocaleString("en-IN")}</span></article>)}</div>
+                <h3>All bookings</h3><div className="booking-list admin-bookings">{!adminData.bookings.length ? <p>No bookings yet.</p> : adminData.bookings.map((b) => <article key={b.id}><b>{b.reference || "Payment pending"} · {b.customer_name}</b><p>{b.booking_date} · {String(b.start_time).slice(0, 5)} IST · {b.duration_minutes} minutes · {SPORTS[b.sport] || "Cricket"} · {b.mobile}</p><span>{b.status} · {b.payment_method} · Paid ₹{((b.amount_paid_paise || 0) / 100).toLocaleString("en-IN")}{b.checked_in_at ? ` · Checked in ${new Date(b.checked_in_at).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "numeric", minute: "2-digit" })}` : ""}</span></article>)}</div>
                 <button className="plain" onClick={async () => { await db.auth.signOut(); setAdminData(null); setAdminPassword(""); setMessage(""); }}>Sign out owner</button>
               </>
             )}
@@ -808,9 +879,16 @@ function App() {
           <section className="my-games" aria-label="My bookings">
             <div className="my-games-top">
               <h2>My bookings</h2>
-              <button className="plain" onClick={() => open("bookings")}>
-                View all <ArrowRight size={14} />
-              </button>
+              <span className="my-games-actions">
+                {upcoming.length > 0 && !game && (
+                  <button className="start-game" onClick={() => setScanOpen(true)}>
+                    <QrCode size={15} /> Start my game
+                  </button>
+                )}
+                <button className="plain" onClick={() => open("bookings")}>
+                  View all <ArrowRight size={14} />
+                </button>
+              </span>
             </div>
             {upcoming.length ? (
               <div className="my-games-list">
@@ -1342,6 +1420,10 @@ Bowl two overs, then chase the target, in 3D on your phone. Sign in
           </span>
         </p>
       </footer>
+      {scanOpen && <QrCheckin onFound={() => startCheckin(true)} onSkip={() => startCheckin(true)} onClose={() => setScanOpen(false)} />}
+      {game && !isOwnerPage && (
+        <GameTimer key={game.id} game={game} open={timerOpen} armed={timerArmed} onOpen={() => setTimerOpen(true)} onClose={() => setTimerOpen(false)} />
+      )}
       {gameOpen && (
         <React.Suspense fallback={null}>
           <CricketGame
@@ -1480,6 +1562,15 @@ Bowl two overs, then chase the target, in 3D on your phone. Sign in
                 </div>}
                 <button className="green" onClick={() => { setModal(null); setMessage(""); }}>Done</button>
                 <button className="plain" onClick={() => { setModal(null); setMessage(""); setGameOpen(true); }}>Play a Super Over while you wait</button>
+              </>
+            ) : modal === "checkin-problem" ? (
+              <>
+                <span className="overline">START YOUR GAME</span>
+                <h2>We couldn't start your timer.</h2>
+                <p className="notice" role="alert">{message}</p>
+                <button className="green request-done" onClick={() => { setModal(null); book(); }}>
+                  Book a slot <ArrowRight size={17} />
+                </button>
               </>
             ) : modal === "request" ? (
               <>
@@ -1677,7 +1768,7 @@ Bowl two overs, then chase the target, in 3D on your phone. Sign in
                 )}
               </>
             )}
-            {message && !["login", "confirmation", "request"].includes(modal) && (
+            {message && !["login", "confirmation", "request", "checkin-problem"].includes(modal) && (
               <p className="notice" role="status">
                 {message}
               </p>

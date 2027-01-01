@@ -107,3 +107,14 @@ header .brand,nav a,.nav-right button{white-space:nowrap}
 .rate.happy{background:var(--lime);border-color:#b7d35e}.rate.happy span,.rate.happy small{color:#3d5a2a}
 .package-price>span:first-child{margin-right:4px}
 @media(max-width:720px){.announce{font-size:11px;padding:8px 4%}.girls-banner{margin:55px 12px 0;padding:32px 7%;flex-direction:column;align-items:flex-start}.girls-banner h2{font-size:34px}.rates{grid-template-columns:1fr 1fr;gap:8px}}
+.my-games-actions{display:flex;align-items:center;gap:14px}.start-game{display:inline-flex;align-items:center;gap:7px;border:0;border-radius:7px;background:var(--green);color:#fff;font-size:12px;font-weight:650;padding:10px 14px;white-space:nowrap}
+.timer-pill{position:fixed;right:14px;bottom:14px;z-index:15;display:inline-flex;align-items:center;gap:8px;border:0;border-radius:30px;background:var(--green);color:#fff;font:700 15px Manrope,sans-serif;padding:13px 18px;box-shadow:0 8px 26px #0005;font-variant-numeric:tabular-nums}
+.timer-pill.warn{background:#d97706;animation:timer-pulse 1s ease-in-out infinite alternate}.timer-pill.end{background:#c62828}
+.modal.timer{text-align:center}.modal.timer>p{color:#52634e}.timer-clock{font:800 84px Manrope,sans-serif;letter-spacing:-3px;line-height:1.1;margin:14px 0 6px;color:var(--green);font-variant-numeric:tabular-nums}
+.modal.timer .timer-state{font-size:16px;font-weight:650;color:#203b2b;margin-bottom:6px}.modal.timer .green{margin:20px auto 0}.modal.timer small{display:flex;justify-content:center;align-items:flex-start;gap:6px;margin-top:18px;text-align:left}.modal.timer small svg{flex:none;margin-top:2px}
+.modal.timer.warn{background:#fff4e0}.modal.timer.warn .timer-clock{color:#c2410c;animation:timer-pulse 1s ease-in-out infinite alternate}.modal.timer.end{background:#fde8e8}.modal.timer.end .timer-clock{color:#c62828}
+@keyframes timer-pulse{to{opacity:.55}}
+.timer-skip{display:inline-flex;align-items:center;gap:6px;margin-top:16px;color:var(--green);font-weight:650;text-decoration:underline;text-underline-offset:4px}
+.turf-qr{display:flex;justify-content:space-between;align-items:center;gap:24px}.turf-qr img{width:150px;height:150px;border-radius:8px;border:1px solid #dce4d3;flex:none}.turf-qr .outline{gap:8px;padding:12px 16px;margin-top:12px}
+@media(max-width:720px){.timer-clock{font-size:68px}.turf-qr{flex-direction:column;align-items:flex-start}.my-games-actions{gap:10px}.start-game{padding:9px 11px}}
+@media(prefers-reduced-motion:reduce){.timer-pill.warn,.modal.timer.warn .timer-clock{animation:none}}
