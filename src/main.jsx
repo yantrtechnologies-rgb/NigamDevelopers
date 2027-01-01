@@ -1358,8 +1358,8 @@ Bowl two overs, then chase the target, in 3D on your phone. Sign in
                 "Choose a date, duration and available starting time. Enter your details, then complete secure payment. A booking is confirmed only after the server verifies payment.",
               ],
               [
-                "Can I bring my own cricket equipment?",
-                "Yes, bring your bat, ball and the equipment your squad needs. Check with the venue before arrival for any equipment rental options.",
+                "Can I bring my own cricket or football equipment?",
+                "Yes. Bring your own bats, balls, football and whatever else your squad needs for cricket or football. Check with the venue before you arrive about any equipment available to rent.",
               ],
               [
                 "Can I cancel my booking?",
