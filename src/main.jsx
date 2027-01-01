@@ -80,17 +80,24 @@ const nextBookableTime = () => {
     : `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
 };
 const isOwnerPage = ["/login", "/login/"].includes(window.location.pathname);
-// Rs 1,200 an hour before 5 PM and Rs 1,500 an hour from 5 PM. Each half hour is charged at the rate
-// for when it starts. The server charges by the same rule (booking_price_paise in supabase/migrations).
-const DAY_RATE = 1200,
-  EVENING_RATE = 1500,
-  EVENING_FROM = 17 * 60;
+// Hourly rates by time of day (India time). Each half hour is charged at the rate for when it starts.
+// The server charges by the same table (booking_price_paise in supabase/migrations).
+const RATES = [
+  { from: 5, to: 12, rate: 1000, name: "Morning", hours: "5 AM to 12 PM" },
+  { from: 12, to: 16, rate: 800, name: "Happy hour", hours: "12 PM to 4 PM", happy: true },
+  { from: 16, to: 17, rate: 1000, name: "Late afternoon", hours: "4 PM to 5 PM" },
+  { from: 17, to: 23, rate: 1500, name: "Evening", hours: "5 PM to 11 PM" },
+];
+const HAPPY = RATES.find((r) => r.happy);
+const rateAt = (minute) => RATES.find((r) => minute < r.to * 60) || RATES[RATES.length - 1];
+const minuteOf = (startTime) => Number(startTime.slice(0, 2)) * 60 + Number(startTime.slice(3, 5));
 function priceFor(startTime, minutes) {
-  const start = Number(startTime.slice(0, 2)) * 60 + Number(startTime.slice(3, 5));
+  const start = minuteOf(startTime);
   let total = 0;
-  for (let at = start; at < start + minutes; at += 30) total += (at < EVENING_FROM ? DAY_RATE : EVENING_RATE) / 2;
+  for (let at = start; at < start + minutes; at += 30) total += rateAt(at).rate / 2;
   return total;
 }
+const SPORTS = { cricket: "Cricket", football: "Football" };
 const rupees = (amount) => `₹${amount.toLocaleString("en-IN")}`;
 const bookingQrPayload = (reference) => `nigamsturf:booking:${reference}`;
 function App() {
@@ -122,6 +129,7 @@ function App() {
     [requestAfterLogin, setRequestAfterLogin] = useState(false),
     [adminRequests, setAdminRequests] = useState(null), // null until loaded
     [gameOpen, setGameOpen] = useState(false),
+    [sport, setSport] = useState("cricket"),
     [points, setPoints] = useState(null),
     [usePoints, setUsePoints] = useState(true);
   const [adminId, setAdminId] = useState(""),
@@ -137,6 +145,7 @@ function App() {
       name: "",
       mobile: "",
       payment_method: "cash",
+      sport: "cricket",
       reason: "Owner block",
     });
   const scannerRef = useRef(null);
@@ -412,6 +421,8 @@ function App() {
     }
     setHold(data);
     loadPoints();
+    // Note the sport on the booking. The slot and price don't depend on it, so a failure here doesn't stop payment.
+    if (sport !== "cricket") await db.rpc("set_booking_sport", { p_sport: sport, p_order: data.order_id });
     const releaseUnpaidHold = async (message) => {
       const result = await db.functions.invoke("release-booking", {
         body: { order_id: data.order_id },
@@ -576,7 +587,7 @@ function App() {
   async function adminCreate(e) {
     e.preventDefault();
     setBusy(true);
-    const { error } = await db.rpc("admin_create_booking", {
+    const { data: created, error } = await db.rpc("admin_create_booking", {
       p_date: adminForm.date,
       p_start: adminForm.start,
       p_duration: +adminForm.duration,
@@ -589,6 +600,8 @@ function App() {
       setMessage(error.message);
       return;
     }
+    if (adminForm.sport !== "cricket" && created?.id)
+      await db.rpc("set_booking_sport", { p_sport: adminForm.sport, p_booking: created.id });
     setAdminForm({ ...adminForm, name: "", mobile: "" });
     setMessage("Booking created successfully.");
     await loadAdmin();
@@ -672,6 +685,7 @@ function App() {
                     <label>Date<input required type="date" min={today()} value={adminForm.date} onChange={(e) => setAdminForm({ ...adminForm, date: e.target.value })} /></label>
                     <label>Start time<input required type="time" min={adminForm.date === today() ? nextBookableTime() : "05:00"} max="22:30" step="1800" value={adminForm.start} onChange={(e) => setAdminForm({ ...adminForm, start: e.target.value })} /></label>
                     <label>Duration<select value={adminForm.duration} onChange={(e) => setAdminForm({ ...adminForm, duration: +e.target.value })}>{[60, 90, 120].map((n) => <option key={n} value={n}>{n} minutes</option>)}</select></label>
+                    <label>Sport<select value={adminForm.sport} onChange={(e) => setAdminForm({ ...adminForm, sport: e.target.value })}>{Object.entries(SPORTS).map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label>
                     <label>Customer name<input required value={adminForm.name} onChange={(e) => setAdminForm({ ...adminForm, name: e.target.value })} /></label>
                     <label>Mobile<input required pattern="[6-9][0-9]{9}" value={adminForm.mobile} onChange={(e) => setAdminForm({ ...adminForm, mobile: e.target.value })} /></label>
                     <label>Payment<select value={adminForm.payment_method} onChange={(e) => setAdminForm({ ...adminForm, payment_method: e.target.value })}><option value="cash">Cash payment</option><option value="complimentary">No payment / complimentary</option></select></label>
@@ -713,11 +727,11 @@ function App() {
                     <div><QrCode size={28} /><strong>Verified booking</strong></div>
                     <h3>{scannedBooking.reference}</h3>
                     <p><b>{scannedBooking.customer_name}</b> · {scannedBooking.mobile}</p>
-                    <p>{scannedBooking.booking_date} · {String(scannedBooking.start_time).slice(0, 5)} IST · {scannedBooking.duration_minutes} minutes</p>
+                    <p>{scannedBooking.booking_date} · {String(scannedBooking.start_time).slice(0, 5)} IST · {scannedBooking.duration_minutes} minutes · {SPORTS[scannedBooking.sport] || "Cricket"}</p>
                     <span>{scannedBooking.status} · {scannedBooking.payment_method} · Paid ₹{((scannedBooking.amount_paid_paise || 0) / 100).toLocaleString("en-IN")}</span>
                   </article>}
                 </section>
-                <h3>All bookings</h3><div className="booking-list admin-bookings">{!adminData.bookings.length ? <p>No bookings yet.</p> : adminData.bookings.map((b) => <article key={b.id}><b>{b.reference || "Payment pending"} · {b.customer_name}</b><p>{b.booking_date} · {String(b.start_time).slice(0, 5)} IST · {b.duration_minutes} minutes · {b.mobile}</p><span>{b.status} · {b.payment_method} · Paid ₹{((b.amount_paid_paise || 0) / 100).toLocaleString("en-IN")}</span></article>)}</div>
+                <h3>All bookings</h3><div className="booking-list admin-bookings">{!adminData.bookings.length ? <p>No bookings yet.</p> : adminData.bookings.map((b) => <article key={b.id}><b>{b.reference || "Payment pending"} · {b.customer_name}</b><p>{b.booking_date} · {String(b.start_time).slice(0, 5)} IST · {b.duration_minutes} minutes · {SPORTS[b.sport] || "Cricket"} · {b.mobile}</p><span>{b.status} · {b.payment_method} · Paid ₹{((b.amount_paid_paise || 0) / 100).toLocaleString("en-IN")}</span></article>)}</div>
                 <button className="plain" onClick={async () => { await db.auth.signOut(); setAdminData(null); setAdminPassword(""); setMessage(""); }}>Sign out owner</button>
               </>
             )}
@@ -781,6 +795,14 @@ function App() {
           </button>
         </div>
       </header>
+      <div className="announce" role="note">
+        <span>
+          <b>We support girls’ sports.</b> Girls’ and women’s teams are always welcome.
+        </span>
+        <span>
+          <b>Happy hour {rupees(HAPPY.rate)} an hour</b>, every day, {HAPPY.hours}.
+        </span>
+      </div>
       <main>
         {session && (
           <section className="my-games" aria-label="My bookings">
@@ -805,7 +827,7 @@ function App() {
                       })}
                     </b>
                     <span>
-                      {b.duration_minutes} minutes · {b.reference}
+                      {SPORTS[b.sport] || "Cricket"} · {b.duration_minutes} minutes · {b.reference}
                     </span>
                   </article>
                 ))}
@@ -833,14 +855,14 @@ function App() {
             srcSet={photoSet}
             sizes="100vw"
             fetchPriority="high"
-            alt="Floodlit cricket ground at night"
+            alt="Floodlit sports ground at night"
           />
           <div className="hero-shade" />
           <div className="hero-content">
-            {/* The small line sits inside the heading so search engines read "Sambalpur" and "cricket" in it. */}
+            {/* The small line sits inside the heading so search engines read "Sambalpur", "cricket" and "football" in it. */}
             <h1>
               <span className="eyebrow">
-                <span /> SAMBALPUR’S NEW HOME OF CRICKET
+                <span /> SAMBALPUR’S HOME OF CRICKET AND FOOTBALL
               </span>
               Less scrolling.
               <br />
@@ -848,7 +870,7 @@ function App() {
             </h1>
             <p>
               Your squad. A perfect pitch. A game worth showing up for.
-              <br className="desktop" /> Book Nigam's Turf, a floodlit cricket turf in Sambalpur, by the hour.
+              <br className="desktop" /> Book Nigam's Turf, a floodlit turf for cricket and football in Sambalpur, by the hour.
             </p>
             <button className="lime" onClick={book}>
               Let’s play <ArrowUpRight size={19} />
@@ -936,6 +958,7 @@ function App() {
                         {times.map((s) => (
                           <option key={s.start_time} value={s.start_time}>
                             {clock(s)} · {rupees(priceFor(s.start_time, duration))}
+                            {rateAt(minuteOf(s.start_time)).happy ? " · Happy hour" : ""}
                           </option>
                         ))}
                       </optgroup>
@@ -946,10 +969,14 @@ function App() {
             </label>
             <label>
               <span>
-                <MapPin size={15} /> YOUR GROUND
+                <Trophy size={15} /> YOUR SPORT
               </span>
-              <select aria-label="Facility">
-                <option>Nigam's Turf</option>
+              <select aria-label="Sport" value={sport} onChange={(e) => setSport(e.target.value)}>
+                {Object.entries(SPORTS).map(([id, label]) => (
+                  <option key={id} value={id}>
+                    {label}
+                  </option>
+                ))}
               </select>
             </label>
           </div>
@@ -983,7 +1010,7 @@ function App() {
         </section>
         <section className="trust-strip">
           <span>
-            <span className="stars">★★★★★</span> Made for cricket lovers
+            <span className="stars">★★★★★</span> Cricket and football
           </span>
           <span>
             <ShieldCheck /> Safe, enclosed playing area
@@ -1058,6 +1085,24 @@ function App() {
             </div>
           </div>
         </section>
+        <section className="girls-banner" aria-label="Girls' sports">
+          <div>
+            <span className="overline">THIS TURF IS FOR EVERYONE</span>
+            <h2>Girls play here.</h2>
+            <p>
+              We proudly support girls’ and women’s sports. Bring your school team, your college side or your friends
+              for cricket or football, and the ground is yours.
+            </p>
+          </div>
+          <div className="girls-actions">
+            <button className="lime" onClick={book}>
+              Book a slot <ArrowUpRight size={18} />
+            </button>
+            <button className="plain" onClick={openRequest}>
+              Planning a team session or tournament? Send a request <ArrowRight size={14} />
+            </button>
+          </div>
+        </section>
         <section id="pricing" className="section pricing">
           <div className="section-top">
             <div>
@@ -1066,7 +1111,16 @@ function App() {
               </span>
               <h2>Pick your kind of innings.</h2>
             </div>
-            <span className="muted">One rate by day, one for evenings under lights.</span>
+            <span className="muted">Happy hour every day, {HAPPY.hours}.</span>
+          </div>
+          <div className="rates">
+            {RATES.map((r) => (
+              <div key={r.name} className={r.happy ? "rate happy" : "rate"}>
+                <span>{r.name}</span>
+                <b>{rupees(r.rate)}</b> an hour
+                <small>{r.hours}</small>
+              </div>
+            ))}
           </div>
           <div className="packages">
             {[
@@ -1100,8 +1154,11 @@ function App() {
                 <h3>{title}</h3>
                 <p>{desc}</p>
                 <div className="package-price">
-                  {rupees(priceFor("05:00", minutes))} <span>/ {period}</span>
-                  <small>{rupees(priceFor("17:00", minutes))} from 5 PM</small>
+                  <span>from </span>
+                  {rupees(priceFor("12:00", minutes))} <span>/ {period}</span>
+                  <small>
+                    {rupees(priceFor("05:00", minutes))} mornings · {rupees(priceFor("17:00", minutes))} evenings
+                  </small>
                 </div>
                 <button
                   className={i === 1 ? "green" : "outline"}
@@ -1117,8 +1174,8 @@ function App() {
             ))}
           </div>
           <p className="pricing-note">
-            {rupees(DAY_RATE)} an hour from 5 AM to 5 PM · {rupees(EVENING_RATE)} an hour from 5 PM to 11 PM. A game
-            that crosses 5 PM pays each rate for its share of the time. Your exact price is shown before you pay.
+            The same prices for cricket and football. A game that runs across two rates pays each one for its share
+            of the time. Your exact price is shown before you pay.
           </p>
         </section>
         <section id="how" className="section how">
@@ -1491,7 +1548,7 @@ Bowl two overs, then chase the target, in 3D on your phone. Sign in
                 <div className="checkout-summary">
                   <b>Nigam's Turf</b>
                   <p>
-                    {date} · {time?.start_time} IST · {duration} minutes
+                    {SPORTS[sport]} · {date} · {time?.start_time?.slice(0, 5)} IST · {duration} minutes
                   </p>
                   <strong>₹{(price - pointsToUse).toLocaleString("en-IN")}</strong>
                   {pointsToUse > 0 && (
@@ -1587,7 +1644,7 @@ Bowl two overs, then chase the target, in 3D on your phone. Sign in
                           <article key={b.id}>
                             <b>{b.reference || "Payment pending"}</b>
                             <p>
-                              {b.booking_date} · {b.start_time} IST ·{" "}
+                              {SPORTS[b.sport] || "Cricket"} · {b.booking_date} · {String(b.start_time).slice(0, 5)} IST ·{" "}
                               {b.duration_minutes} minutes
                             </p>
                             <span>
