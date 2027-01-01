@@ -46,6 +46,15 @@ function needDb() {
   return dbLoading;
 }
 // True when this browser has a saved sign-in, or is returning from a sign-in link.
+// The email of someone who set a password on this device, so next time the form opens on "password".
+const LOGIN_EMAIL = "nigams-turf-login-email";
+function savedLoginEmail() {
+  try {
+    return localStorage.getItem(LOGIN_EMAIL) || "";
+  } catch {
+    return "";
+  }
+}
 function mayBeSignedIn() {
   try {
     return (
@@ -115,7 +124,7 @@ function App() {
     [session, setSession] = useState(null),
     [bookings, setBookings] = useState([]),
     [bookingsState, setBookingsState] = useState("loading"), // loading | ready | failed
-    [email, setEmail] = useState(""),
+    [email, setEmail] = useState(savedLoginEmail),
     [code, setCode] = useState(""),
     [codeSent, setCodeSent] = useState(false),
     [authMethod, setAuthMethod] = useState("email"),
@@ -133,6 +142,11 @@ function App() {
     [adminRequests, setAdminRequests] = useState(null), // null until loaded
     [gameOpen, setGameOpen] = useState(false),
     [sport, setSport] = useState("cricket"),
+    // Sign-in: a verification code the first time, then email and password once a password is set.
+    [loginMode, setLoginMode] = useState(() => (savedLoginEmail() ? "password" : "code")),
+    [password, setPassword] = useState(""),
+    [passwordAgain, setPasswordAgain] = useState(""),
+    [forgotPassword, setForgotPassword] = useState(false),
     [scanOpen, setScanOpen] = useState(false), // the turf QR scanner
     [checkedIn, setCheckedIn] = useState(null), // the game the customer just checked in to
     [timerOpen, setTimerOpen] = useState(false),
@@ -394,6 +408,76 @@ function App() {
     }
     setBookings(data || []);
   }
+  // Where a newly signed-in person lands. viaCode: they used a verification code, not a password.
+  function afterSignIn(user, viaCode) {
+    setMessage("");
+    setPassword("");
+    if (checkinAfterLogin) {
+      setCheckinAfterLogin(false);
+      setModal(null);
+      startCheckin(true);
+      return;
+    }
+    if (requestAfterLogin) {
+      setRequestAfterLogin(false);
+      setModal("request"); // back to the request they were writing
+      return;
+    }
+    // After a code sign-in, offer a password: to someone who has none yet, or who said they forgot theirs.
+    if (viaCode && (forgotPassword || !user?.user_metadata?.has_password)) {
+      setPasswordAgain("");
+      setModal("set-password");
+      return;
+    }
+    setModal(null);
+    if (!time) window.scrollTo({ top: 0 }); // show My bookings, unless they are part-way through booking a slot
+  }
+  async function passwordLogin(e) {
+    e.preventDefault();
+    await needDb();
+    if (!db) return;
+    setBusy(true);
+    const { data, error } = await db.auth.signInWithPassword({ email: email.trim(), password });
+    setBusy(false);
+    if (error) {
+      setMessage(
+        /invalid login credentials/i.test(error.message)
+          ? "Wrong email or password. If you haven't set a password yet, sign in with a verification code."
+          : error.message,
+      );
+      return;
+    }
+    afterSignIn(data.user, false);
+  }
+  async function savePassword(e) {
+    e.preventDefault();
+    if (password !== passwordAgain) {
+      setMessage("The two passwords don't match.");
+      return;
+    }
+    setBusy(true);
+    const { error } = await db.auth.updateUser({ password, data: { has_password: true } });
+    setBusy(false);
+    if (error) {
+      setMessage(
+        /reauth|recent/i.test(error.message)
+          ? "For your security, sign out and sign in again with a verification code, then set your password."
+          : error.message,
+      );
+      return;
+    }
+    try {
+      if (session?.user?.email) localStorage.setItem(LOGIN_EMAIL, session.user.email);
+    } catch {
+      /* private mode: the form just opens on "verification code" next time */
+    }
+    setForgotPassword(false);
+    setPassword("");
+    setPasswordAgain("");
+    setLoginMode("password");
+    setMessage("");
+    setModal("password-saved");
+  }
   async function login(e) {
     e.preventDefault();
     await needDb();
@@ -406,7 +490,7 @@ function App() {
     setBusy(true);
     if (codeSent) {
       const destination = authMethod === "phone" ? `+91${phone}` : email;
-      const { error } = await db.auth.verifyOtp(
+      const { data: verified, error } = await db.auth.verifyOtp(
         authMethod === "phone"
           ? { phone: destination, token: code.trim(), type: "sms" }
           : { email: destination, token: code.trim(), type: "email" },
@@ -418,20 +502,7 @@ function App() {
       }
       setCode("");
       setCodeSent(false);
-      setMessage("");
-      if (checkinAfterLogin) {
-        setCheckinAfterLogin(false);
-        setModal(null);
-        startCheckin(true);
-        return;
-      }
-      if (requestAfterLogin) {
-        setRequestAfterLogin(false);
-        setModal("request"); // back to the request they were writing
-        return;
-      }
-      setModal(null);
-      if (!time) window.scrollTo({ top: 0 }); // show My bookings, unless they are part-way through booking a slot
+      afterSignIn(verified.user, true);
       return;
     }
     const destination = authMethod === "phone" ? `+91${phone}` : email;
@@ -1363,7 +1434,7 @@ Bowl two overs, then chase the target, in 3D on your phone. Sign in
               ],
               [
                 "Can I cancel my booking?",
-                "Cancellation eligibility and any refund are shown in My bookings. The final cancellation policy must be configured by the venue before online bookings open.",
+                "Bookings are not refunded. You can move a booking to another free slot if you ask at least 24 hours before it starts: call 8895388888 or email bookings@nigamsturf.com. If the venue has to cancel, you get a new slot or a full refund.",
               ],
               [
                 "What happens if my payment fails?",
@@ -1409,6 +1480,12 @@ Bowl two overs, then chase the target, in 3D on your phone. Sign in
             My bookings
           </button>
         </div>
+        <nav className="policies" aria-label="Policies">
+          <a href="/contact/">Contact us</a>
+          <a href="/terms/">Terms and conditions</a>
+          <a href="/privacy/">Privacy policy</a>
+          <a href="/refund-policy/">Cancellation and refund policy</a>
+        </nav>
         <p>
           © {new Date().getFullYear()} Nigam's Turf · Sambalpur, Odisha{" "}
           <span className="footer-signoff">
@@ -1463,13 +1540,46 @@ Bowl two overs, then chase the target, in 3D on your phone. Sign in
               <>
                 <span className="overline">WELCOME TO THE SQUAD</span>
                 <h2>Your next innings awaits.</h2>
+                {!codeSent && (
+                  <div className="login-tabs" role="tablist" aria-label="How to sign in">
+                    <button type="button" role="tab" aria-selected={loginMode === "password"} className={loginMode === "password" ? "on" : ""} onClick={() => { setLoginMode("password"); setMessage(""); }}>
+                      Email and password
+                    </button>
+                    <button type="button" role="tab" aria-selected={loginMode === "code"} className={loginMode === "code" ? "on" : ""} onClick={() => { setLoginMode("code"); setMessage(""); }}>
+                      Verification code
+                    </button>
+                  </div>
+                )}
                 <p>
                   {codeSent
                     ? `Enter the verification code sent to ${authMethod === "phone" ? `+91 ${phone}` : email}.`
-                    : "Sign in securely with a verification code sent by email or SMS."}
+                    : loginMode === "password"
+                      ? "Sign in with the email and password you set up."
+                      : forgotPassword
+                        ? "We'll send you a verification code. After you sign in, you can choose a new password."
+                        : "First time here? Sign in with a verification code sent by email or SMS. You can set a password afterwards."}
                 </p>
-                {message && <p className="notice success" role="status"><Check size={17} /> {message}</p>}
-                <form onSubmit={login}>
+                {message && <p className={loginMode === "password" && !codeSent ? "notice" : "notice success"} role="status">{(loginMode !== "password" || codeSent) && <Check size={17} />} {message}</p>}
+                {loginMode === "password" && !codeSent && (
+                  <form onSubmit={passwordLogin}>
+                    <label>
+                      Email address
+                      <input required type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="username" />
+                    </label>
+                    <label>
+                      Password
+                      <input required type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" />
+                    </label>
+                    <button className="green" disabled={busy}>
+                      {busy ? "Signing in…" : "Sign in"}
+                      <ArrowRight size={17} />
+                    </button>
+                    <button type="button" className="plain" onClick={() => { setForgotPassword(true); setLoginMode("code"); setMessage(""); }}>
+                      Forgot your password, or never set one?
+                    </button>
+                  </form>
+                )}
+                <form onSubmit={login} hidden={loginMode === "password" && !codeSent}>
                   {!codeSent && (
                     <>
                       <label>
@@ -1562,6 +1672,42 @@ Bowl two overs, then chase the target, in 3D on your phone. Sign in
                 </div>}
                 <button className="green" onClick={() => { setModal(null); setMessage(""); }}>Done</button>
                 <button className="plain" onClick={() => { setModal(null); setMessage(""); setGameOpen(true); }}>Play a Super Over while you wait</button>
+              </>
+            ) : modal === "set-password" ? (
+              <>
+                <span className="overline">SIGN IN FASTER NEXT TIME</span>
+                <h2>{session?.user?.user_metadata?.has_password ? "Choose a new password." : "Set a password."}</h2>
+                <p>Next time you can sign in with your email and this password, without waiting for a code.</p>
+                <form onSubmit={savePassword}>
+                  {/* lets password managers save the right account */}
+                  <input type="email" value={session?.user?.email || ""} readOnly hidden autoComplete="username" />
+                  <label>
+                    New password
+                    <input required type="password" minLength={8} value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" />
+                  </label>
+                  <label>
+                    Type it again
+                    <input required type="password" minLength={8} value={passwordAgain} onChange={(e) => setPasswordAgain(e.target.value)} autoComplete="new-password" />
+                  </label>
+                  <small>At least 8 characters.</small>
+                  {message && <p className="notice" role="alert">{message}</p>}
+                  <button className="green" disabled={busy}>
+                    {busy ? "Saving…" : "Save password"}
+                    <ArrowRight size={17} />
+                  </button>
+                  <button type="button" className="plain" onClick={() => { setModal(null); setMessage(""); setForgotPassword(false); }}>
+                    Not now
+                  </button>
+                </form>
+              </>
+            ) : modal === "password-saved" ? (
+              <>
+                <span className="overline">ALL SET</span>
+                <h2>Password saved.</h2>
+                <p>Next time, choose “Email and password” to sign in. If you forget it, sign in with a verification code and set a new one.</p>
+                <button className="green request-done" onClick={() => setModal(null)}>
+                  Done
+                </button>
               </>
             ) : modal === "checkin-problem" ? (
               <>
@@ -1755,6 +1901,11 @@ Bowl two overs, then chase the target, in 3D on your phone. Sign in
                         ))
                       )}
                     </div>
+                    {session.user.email && (
+                      <button className="plain account-link" onClick={() => { setPassword(""); setPasswordAgain(""); setMessage(""); setModal("set-password"); }}>
+                        {session.user.user_metadata?.has_password ? "Change password" : "Set a password"}
+                      </button>
+                    )}
                     <button
                       className="plain"
                       onClick={async () => {
@@ -1768,7 +1919,7 @@ Bowl two overs, then chase the target, in 3D on your phone. Sign in
                 )}
               </>
             )}
-            {message && !["login", "confirmation", "request", "checkin-problem"].includes(modal) && (
+            {message && !["login", "confirmation", "request", "checkin-problem", "set-password", "password-saved"].includes(modal) && (
               <p className="notice" role="status">
                 {message}
               </p>

@@ -2,6 +2,22 @@
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url>
     <loc>https://nigamsturf.com/</loc>
-    <lastmod>2026-12-07</lastmod>
+    <lastmod>2027-01-01</lastmod>
+  </url>
+  <url>
+    <loc>https://nigamsturf.com/contact/</loc>
+    <lastmod>2027-01-01</lastmod>
+  </url>
+  <url>
+    <loc>https://nigamsturf.com/terms/</loc>
+    <lastmod>2027-01-01</lastmod>
+  </url>
+  <url>
+    <loc>https://nigamsturf.com/privacy/</loc>
+    <lastmod>2027-01-01</lastmod>
+  </url>
+  <url>
+    <loc>https://nigamsturf.com/refund-policy/</loc>
+    <lastmod>2027-01-01</lastmod>
   </url>
 </urlset>
